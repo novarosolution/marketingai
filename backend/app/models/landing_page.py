@@ -19,6 +19,8 @@ class PageTheme(MongoModel):
     background: str = Field(default="#060B18")
     accent: str = Field(default="#22D3FF")
     font: str = "sans"
+    ab_variant: Literal["A", "B"] | None = Field(default=None, alias="abVariant")
+    ab_parent_id: ObjectIdStr | None = Field(default=None, alias="abParentId")
 
 
 class LandingPageBase(MongoModel):

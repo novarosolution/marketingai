@@ -137,6 +137,21 @@ test.describe("Novaro smoke tests", () => {
     }
   });
 
+  test("opportunities page: filters and scan", async ({ page }) => {
+    await ensureClientSelected(page);
+    await page.goto("/growth/opportunities");
+    await expect(page.getByTestId("opportunities-page")).toBeVisible({ timeout: 15_000 });
+    await expect(page.getByTestId("opportunities-filters")).toBeVisible();
+  });
+
+  test("forms page: tabs and search", async ({ page }) => {
+    await ensureClientSelected(page);
+    await page.goto("/forms");
+    await expect(page.getByTestId("forms-page")).toBeVisible({ timeout: 15_000 });
+    await expect(page.getByTestId("forms-search")).toBeVisible();
+    await expect(page.getByTestId("forms-tab-builder")).toBeVisible();
+  });
+
   test("billing page shows plan usage", async ({ page }) => {
     await page.goto("/billing");
     await expect(page.getByText("Your plan")).toBeVisible({ timeout: 15_000 });

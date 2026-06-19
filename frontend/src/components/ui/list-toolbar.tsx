@@ -43,6 +43,7 @@ export function ListToolbar({
   selectedCount = 0,
   viewMode,
   onViewModeChange,
+  viewModes,
   density,
   onDensityChange,
   className,
@@ -63,6 +64,7 @@ export function ListToolbar({
   selectedCount?: number;
   viewMode?: ListViewMode;
   onViewModeChange?: (mode: ListViewMode) => void;
+  viewModes?: ListViewMode[];
   density?: TableDensity;
   onDensityChange?: (density: TableDensity) => void;
   className?: string;
@@ -70,6 +72,8 @@ export function ListToolbar({
 }) {
   const showSavedViews =
     savedViews && savedViews.length > 0 && onViewChange;
+
+  const modes = viewModes ?? (Object.keys(VIEW_LABELS) as ListViewMode[]);
 
   const viewSelectValue = useMemo(
     () => activeViewId ?? "",
@@ -149,7 +153,7 @@ export function ListToolbar({
             role="group"
             aria-label="View mode"
           >
-            {(Object.keys(VIEW_LABELS) as ListViewMode[]).map((mode) => (
+            {(modes).map((mode) => (
               <button
                 key={mode}
                 type="button"

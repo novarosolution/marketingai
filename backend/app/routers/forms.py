@@ -9,7 +9,7 @@ from app.config import settings
 from app.db import get_db
 from app.dependencies.auth import get_current_user, require_role
 from app.models.common import PaginatedResponse, utc_now
-from app.models.form import FormCreate, FormRead, FormUpdate
+from app.models.form import FormCreate, FormRead, FormStatsRead, FormUpdate
 from app.services.audit import log_audit
 from app.utils.crud import (
     build_paginated_response,
@@ -82,6 +82,38 @@ async def get_form(
 ) -> FormRead:
     doc = await get_doc_or_404(db.forms, form_id)
     return FormRead.model_validate(doc)
+
+
+@router.get("/{form_id}/stats", response_model=FormStatsRead)
+async def form_stats(
+    form_id: str,
+    _user: dict = Depends(get_current_user),
+    db: AsyncIOMotorDatabase = Depends(get_db),
+) -> FormStatsRead:
+    """Lead submissions attributed to this form (via source/tags)."""
+    import re
+    from datetime import UTC, datetime
+
+    form = await get_doc_or_404(db.forms, form_id)
+    cid = form["clientId"]
+    fname = form.get("name", "")
+    tags = (form.get("settings") or {}).get("tags") or []
+    clauses: list[dict] = [{"source": {"$regex": r"form", "$options": "i"}}]
+    if fname:
+        clauses.append({"source": {"$regex": re.escape(fname), "$options": "i"}})
+    if tags:
+        clauses.append({"tags": {"$in": tags}})
+    query = {"clientId": cid, "$or": clauses}
+    count = await db.contacts.count_documents(query)
+    month_start = datetime.now(UTC).replace(day=1, hour=0, minute=0, second=0, microsecond=0)
+    month_count = await db.contacts.count_documents(
+        {**query, "createdAt": {"$gte": month_start}}
+    )
+    return FormStatsRead(
+        formId=form_id,
+        submissionCount=count,
+        leadsThisMonth=month_count,
+    )
 
 
 @router.patch("/{form_id}", response_model=FormRead)

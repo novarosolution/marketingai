@@ -35,6 +35,7 @@ import { ActivityTimeline } from "@/components/ui/activity-timeline";
 import { TextAreaField } from "@/components/ui/form-field";
 import { useConfirm } from "@/components/ui/modal";
 import { QueryError } from "@/components/ui/query-error";
+import { ContextUsedExpander } from "@/components/ai/context-used-expander";
 import { cn } from "@/lib/cn";
 import {
   CreateContactModal,
@@ -468,6 +469,7 @@ function ContactDrawer({
             <p className="text-text-secondary">{aiResult.summary}</p>
             <p className="text-[10px] font-semibold uppercase tracking-wider text-accent-cyan">Suggested next step</p>
             <p className="text-text-secondary">{aiResult.nextStep}</p>
+            <ContextUsedExpander contextUsed={aiResult.contextUsed} />
           </div>
         ) : (
           <EmptyState title="No AI summary yet" description="Generate a summary from Overview or click below." action={<Btn variant="ghost" className="text-xs" onClick={() => summarizeMutation.mutate()}>Generate summary</Btn>} className="py-8" />
@@ -750,6 +752,7 @@ export function ContactsPage() {
             <Table<Contact>
               data={data?.items ?? []}
               keyFn={(c) => c._id}
+              stickyHeader
               emptyMessage="No contacts match your filters."
               emptyAction={
                 <Btn variant="ghost" className="text-xs" onClick={() => { setSearch(""); setStage(""); setTag(""); setOwnerFilter(""); setSegmentId(""); setPage(1); }}>

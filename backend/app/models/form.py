@@ -78,6 +78,12 @@ class FormRead(FormBase):
     id: str = Field(alias="_id")
 
 
+class FormStatsRead(MongoModel):
+    form_id: str = Field(alias="formId")
+    submission_count: int = Field(alias="submissionCount")
+    leads_this_month: int = Field(default=0, alias="leadsThisMonth")
+
+
 class FormSubmitPayload(MongoModel):
     data: dict[str, Any] = Field(default_factory=dict)
     consent_given: bool = Field(default=False, alias="consentGiven")

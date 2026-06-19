@@ -1,6 +1,6 @@
 "use client";
 
-import { useCallback, useMemo, useRef, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
   useMutation,
   useQuery,
@@ -14,46 +14,60 @@ import {
 import { api } from "@/lib/api";
 import { useClient } from "@/contexts/client-context";
 import { useToast, getErrorMessage } from "@/contexts/toast-context";
+import { useDebouncedValue } from "@/hooks/use-debounced-value";
+import { usePermissions } from "@/hooks/use-permissions";
+import { useReducedMotion } from "@/hooks/use-reduced-motion";
 import type {
   Deal,
-  DealStats,
   DealsAtRiskResponse,
+  DealStats,
   Paginated,
   Pipeline,
+  RottingDeal,
 } from "@/lib/types";
 import { formatINR, formatShortDate } from "@/lib/format";
-import { useReducedMotion } from "@/hooks/use-reduced-motion";
 import { Panel } from "@/components/ui/panel";
 import { Btn } from "@/components/ui/btn";
 import { KpiCard } from "@/components/ui/kpi-card";
 import { EmptyState } from "@/components/ui/empty-state";
 import { PanelSkeleton } from "@/components/ui/skeleton";
+import { ListToolbar, type ListViewMode } from "@/components/ui/list-toolbar";
+import { Pagination } from "@/components/ui/pagination";
+import { QueryError } from "@/components/ui/query-error";
+import { Table } from "@/components/ui/table";
+import { Badge } from "@/components/ui/badge";
+import { GrowPageShell } from "@/components/grow/grow-page-shell";
+import { useConfirm } from "@/components/ui/modal";
 import { cn } from "@/lib/cn";
+import { ContextUsedExpander } from "@/components/ai/context-used-expander";
+import {
+  CreateDealModal,
+  DealDrawer,
+  LostReasonModal,
+} from "@/components/crm/deals-modals";
 
 function DealCard({
   deal,
+  onOpen,
   onDragEnd,
   onDrag,
   dragging,
   setDragging,
 }: {
   deal: Deal;
+  onOpen: () => void;
   onDragEnd: (dealId: string, info: PanInfo) => void;
   onDrag: (dealId: string, info: PanInfo) => void;
   dragging: string | null;
   setDragging: (id: string | null) => void;
 }) {
   const reducedMotion = useReducedMotion();
-  const overdue =
-    deal.expectedClose &&
-    deal.status === "open" &&
-    new Date(deal.expectedClose) < new Date();
 
   return (
     <motion.div
       layout
       layoutId={`deal-${deal._id}`}
-      drag={!reducedMotion}
+      drag={!reducedMotion && deal.status === "open" ? true : false}
       dragElastic={0.12}
       dragSnapToOrigin
       onDragStart={() => setDragging(deal._id)}
@@ -70,35 +84,36 @@ function DealCard({
       className={cn(
         "cursor-grab rounded-card-lg border border-border-hairline bg-navy-deep/70 p-3 active:cursor-grabbing",
         dragging === deal._id && "opacity-90 ring-2 ring-accent-cyan/40",
-        overdue && "border-status-amber/40"
+        deal.isRotting && "border-status-amber/50"
       )}
       data-testid={`deal-card-${deal._id}`}
     >
-      <p className="font-heading text-sm font-medium text-text-primary line-clamp-2">
-        {deal.title}
-      </p>
-      {deal.contactName && (
-        <p className="mt-1 text-xs text-text-muted">{deal.contactName}</p>
-      )}
-      <div className="mt-2 flex items-center justify-between gap-2">
-        <span className="font-heading text-sm font-semibold text-accent-cyan">
-          {formatINR(deal.value, true)}
-        </span>
-        <span className="rounded-full bg-accent-royal/15 px-2 py-0.5 text-[10px] text-accent-cyan">
-          {deal.probability}%
-        </span>
-      </div>
-      {deal.expectedClose && (
-        <p
-          className={cn(
-            "mt-1.5 text-[10px]",
-            overdue ? "text-status-amber" : "text-text-muted"
-          )}
-        >
-          Close: {formatShortDate(deal.expectedClose)}
-          {overdue ? " · overdue" : ""}
+      <button type="button" className="w-full text-left" onClick={onOpen}>
+        <p className="font-heading text-sm font-medium text-text-primary line-clamp-2">
+          {deal.title}
         </p>
-      )}
+        {deal.contactName && (
+          <p className="mt-1 text-xs text-text-muted">{deal.contactName}</p>
+        )}
+        <div className="mt-2 flex items-center justify-between gap-2">
+          <span className="font-heading text-sm font-semibold text-accent-cyan">
+            {formatINR(deal.value, true)}
+          </span>
+          <span className="rounded-full bg-accent-royal/15 px-2 py-0.5 text-[10px] text-accent-cyan">
+            {deal.probability}%
+          </span>
+        </div>
+        {deal.isRotting && (
+          <p className="mt-1.5 text-[10px] text-status-amber">
+            Rotting · {deal.daysStale}d in stage
+          </p>
+        )}
+        {deal.expectedClose && (
+          <p className="mt-1 text-[10px] text-text-muted">
+            Close: {formatShortDate(deal.expectedClose)}
+          </p>
+        )}
+      </button>
     </motion.div>
   );
 }
@@ -106,6 +121,7 @@ function DealCard({
 function KanbanColumn({
   stage,
   deals,
+  onOpenDeal,
   onDragEnd,
   onDrag,
   dragging,
@@ -114,6 +130,7 @@ function KanbanColumn({
 }: {
   stage: string;
   deals: Deal[];
+  onOpenDeal: (deal: Deal) => void;
   onDragEnd: (dealId: string, info: PanInfo) => void;
   onDrag: (dealId: string, info: PanInfo) => void;
   dragging: string | null;
@@ -139,16 +156,15 @@ function KanbanColumn({
             {deals.length}
           </span>
         </div>
-        <p className="mt-1 text-[10px] text-text-muted">
-          {formatINR(columnTotal, true)}
-        </p>
+        <p className="mt-1 text-[10px] text-text-muted">{formatINR(columnTotal, true)}</p>
       </div>
-      <div className="flex flex-1 flex-col gap-2 overflow-y-auto p-2 min-h-[120px]">
+      <div className="flex min-h-[120px] flex-1 flex-col gap-2 overflow-y-auto p-2">
         <AnimatePresence mode="popLayout">
           {deals.map((deal) => (
             <DealCard
               key={deal._id}
               deal={deal}
+              onOpen={() => onOpenDeal(deal)}
               onDragEnd={onDragEnd}
               onDrag={onDrag}
               dragging={dragging}
@@ -157,9 +173,7 @@ function KanbanColumn({
           ))}
         </AnimatePresence>
         {deals.length === 0 && (
-          <p className="py-6 text-center text-[11px] text-text-muted">
-            Drop deals here
-          </p>
+          <p className="py-6 text-center text-[11px] text-text-muted">Drop deals here</p>
         )}
       </div>
     </div>
@@ -170,13 +184,28 @@ export function DealsPage() {
   const { clientId, client } = useClient();
   const { toast } = useToast();
   const queryClient = useQueryClient();
+  const { canWrite, canManage } = usePermissions();
+  const confirm = useConfirm();
   const reducedMotion = useReducedMotion();
+
+  const [view, setView] = useState<ListViewMode>("kanban");
+  const [pipelineId, setPipelineId] = useState<string>("");
+  const [search, setSearch] = useState("");
+  const [stageFilter, setStageFilter] = useState("");
+  const [statusFilter, setStatusFilter] = useState<"" | "open" | "won" | "lost">("");
+  const [page, setPage] = useState(1);
+  const debouncedSearch = useDebouncedValue(search, 300);
+
   const [dragging, setDragging] = useState<string | null>(null);
   const [dropTarget, setDropTarget] = useState<string | null>(null);
   const [aiResult, setAiResult] = useState<DealsAtRiskResponse | null>(null);
+  const [selectedDeal, setSelectedDeal] = useState<Deal | null>(null);
+  const [drawerOpen, setDrawerOpen] = useState(false);
+  const [createOpen, setCreateOpen] = useState(false);
+  const [lostDeal, setLostDeal] = useState<Deal | null>(null);
   const boardRef = useRef<HTMLDivElement>(null);
 
-  const { data: pipelines, isLoading: pipelinesLoading } = useQuery({
+  const { data: pipelines, isLoading: pipelinesLoading, error: pipelinesError } = useQuery({
     queryKey: ["pipelines", clientId],
     queryFn: async () => {
       const { data } = await api.get<Paginated<Pipeline>>("/pipelines", {
@@ -187,21 +216,71 @@ export function DealsPage() {
     enabled: !!clientId,
   });
 
-  const pipeline = pipelines?.[0];
+  const pipeline = useMemo(
+    () => pipelines?.find((p) => p._id === pipelineId) ?? pipelines?.[0],
+    [pipelines, pipelineId]
+  );
 
-  const { data: deals, isLoading: dealsLoading } = useQuery({
-    queryKey: ["deals", clientId, pipeline?._id],
+  useEffect(() => {
+    if (pipelines?.length && !pipelineId) {
+      setPipelineId(pipelines[0]._id);
+    }
+  }, [pipelines, pipelineId]);
+
+  const kanbanKey = ["deals-kanban", clientId, pipeline?._id] as const;
+  const listKey = [
+    "deals-list",
+    clientId,
+    pipeline?._id,
+    page,
+    debouncedSearch,
+    stageFilter,
+    statusFilter,
+  ] as const;
+
+  const {
+    data: kanbanDeals,
+    isLoading: kanbanLoading,
+    error: kanbanError,
+    refetch: refetchKanban,
+  } = useQuery({
+    queryKey: kanbanKey,
     queryFn: async () => {
       const { data } = await api.get<Paginated<Deal>>("/deals", {
         params: {
           clientId,
           pipelineId: pipeline?._id,
+          status: "open",
           pageSize: 200,
         },
       });
-      return data.items.filter((d) => d.status === "open");
+      return data.items;
     },
     enabled: !!clientId && !!pipeline?._id,
+  });
+
+  const {
+    data: listData,
+    isLoading: listLoading,
+    error: listError,
+    refetch: refetchList,
+  } = useQuery({
+    queryKey: listKey,
+    queryFn: async () => {
+      const { data } = await api.get<Paginated<Deal>>("/deals", {
+        params: {
+          clientId,
+          pipelineId: pipeline?._id,
+          page,
+          pageSize: 20,
+          q: debouncedSearch || undefined,
+          stage: stageFilter || undefined,
+          status: statusFilter || undefined,
+        },
+      });
+      return data;
+    },
+    enabled: !!clientId && !!pipeline?._id && view === "list",
   });
 
   const { data: stats } = useQuery({
@@ -215,16 +294,70 @@ export function DealsPage() {
     enabled: !!clientId && !!pipeline?._id,
   });
 
+  const { data: rotting } = useQuery({
+    queryKey: ["deals-rotting", clientId, pipeline?._id],
+    queryFn: async () => {
+      const { data } = await api.get<RottingDeal[]>("/deals/rotting", {
+        params: { clientId, pipelineId: pipeline?._id },
+      });
+      return data;
+    },
+    enabled: !!clientId && !!pipeline?._id,
+  });
+
   const moveMutation = useMutation({
     mutationFn: async ({ dealId, stage }: { dealId: string; stage: string }) => {
       const { data } = await api.patch<Deal>(`/deals/${dealId}`, { stage });
       return data;
     },
+    onMutate: async ({ dealId, stage }) => {
+      await queryClient.cancelQueries({ queryKey: kanbanKey });
+      const previous = queryClient.getQueryData<Deal[]>(kanbanKey);
+      if (previous) {
+        queryClient.setQueryData<Deal[]>(
+          kanbanKey,
+          previous.map((d) => (d._id === dealId ? { ...d, stage } : d))
+        );
+      }
+      return { previous };
+    },
+    onError: (e, _v, ctx) => {
+      if (ctx?.previous) queryClient.setQueryData(kanbanKey, ctx.previous);
+      toast(getErrorMessage(e), "error");
+    },
+    onSuccess: (data) => {
+      queryClient.invalidateQueries({ queryKey: ["deals"] });
+      queryClient.invalidateQueries({ queryKey: ["deals-stats"] });
+      queryClient.invalidateQueries({ queryKey: ["deals-rotting"] });
+      toast(`Moved to ${data.stage}`, "success");
+    },
+  });
+
+  const markWon = useMutation({
+    mutationFn: async (dealId: string) => {
+      const { data } = await api.patch<Deal>(`/deals/${dealId}`, {
+        status: "won",
+      });
+      return data;
+    },
     onSuccess: () => {
+      toast("Deal marked won", "success");
+      setDrawerOpen(false);
       queryClient.invalidateQueries({ queryKey: ["deals"] });
       queryClient.invalidateQueries({ queryKey: ["deals-stats"] });
     },
-    onError: (e) => toast(getErrorMessage(e)),
+    onError: (e) => toast(getErrorMessage(e), "error"),
+  });
+
+  const deleteDeal = useMutation({
+    mutationFn: async (dealId: string) => {
+      await api.delete(`/deals/${dealId}`);
+    },
+    onSuccess: () => {
+      toast("Deal deleted", "success");
+      queryClient.invalidateQueries({ queryKey: ["deals"] });
+    },
+    onError: (e) => toast(getErrorMessage(e), "error"),
   });
 
   const aiMutation = useMutation({
@@ -239,27 +372,25 @@ export function DealsPage() {
       setAiResult(data);
       toast("At-risk analysis ready", "success");
     },
-    onError: (e) => toast(getErrorMessage(e)),
+    onError: (e) => toast(getErrorMessage(e), "error"),
   });
 
+  const openDeals = useMemo(() => kanbanDeals ?? [], [kanbanDeals]);
   const dealsByStage = useMemo(() => {
     const map: Record<string, Deal[]> = {};
     pipeline?.stages.forEach((s) => {
       map[s] = [];
     });
-    deals?.forEach((d) => {
+    openDeals.forEach((d) => {
       if (map[d.stage]) map[d.stage].push(d);
-      else if (pipeline?.stages[0]) {
-        (map[pipeline.stages[0]] ??= []).push(d);
-      }
+      else if (pipeline?.stages[0]) (map[pipeline.stages[0]] ??= []).push(d);
     });
     return map;
-  }, [deals, pipeline?.stages]);
+  }, [openDeals, pipeline?.stages]);
 
   const resolveDropStage = useCallback((info: PanInfo): string | null => {
     const el = document.elementFromPoint(info.point.x, info.point.y);
-    const column = el?.closest("[data-stage]");
-    return column?.getAttribute("data-stage") ?? null;
+    return el?.closest("[data-stage]")?.getAttribute("data-stage") ?? null;
   }, []);
 
   const handleDragEnd = useCallback(
@@ -267,36 +398,98 @@ export function DealsPage() {
       setDropTarget(null);
       const newStage = resolveDropStage(info);
       if (!newStage) return;
-      const deal = deals?.find((d) => d._id === dealId);
+      const deal = openDeals.find((d) => d._id === dealId);
       if (!deal || deal.stage === newStage) return;
       moveMutation.mutate({ dealId, stage: newStage });
-      toast(`Moved to ${newStage}`, "success");
     },
-    [deals, moveMutation, resolveDropStage, toast]
+    [openDeals, moveMutation, resolveDropStage]
   );
 
-  const handleDrag = useCallback(
-    (_dealId: string, info: PanInfo) => {
-      const stage = resolveDropStage(info);
-      setDropTarget(stage);
-    },
-    [resolveDropStage]
-  );
+  const handleDelete = async (deal: Deal) => {
+    const ok = await confirm({
+      title: "Delete deal?",
+      message: `"${deal.title}" will be permanently removed.`,
+      confirmLabel: "Delete",
+      variant: "danger",
+    });
+    if (ok) deleteDeal.mutate(deal._id);
+  };
 
-  if (!clientId) {
-    return (
-      <EmptyState
-        title="No client selected"
-        description="Pick a client from the top bar to view the deals pipeline."
-      />
-    );
-  }
-
-  const loading = pipelinesLoading || dealsLoading;
+  const loading = pipelinesLoading || (view === "kanban" ? kanbanLoading : listLoading);
+  const error = pipelinesError || (view === "kanban" ? kanbanError : listError);
 
   return (
-    <div className="space-y-6" data-testid="deals-page">
-      <div className="grid gap-4 sm:grid-cols-3">
+    <GrowPageShell
+      testId="deals-page"
+      title="Pipeline & deals"
+      subtitle="Kanban pipeline, weighted forecast, rotting alerts, and invoice handoff"
+      action={
+        canWrite && pipeline ? (
+          <Btn className="text-xs" data-testid="new-deal-btn" onClick={() => setCreateOpen(true)}>
+            New deal
+          </Btn>
+        ) : undefined
+      }
+      toolbar={
+        <ListToolbar
+          search={search}
+          onSearchChange={(v) => {
+            setSearch(v);
+            setPage(1);
+          }}
+          searchPlaceholder="Search deals…"
+          testId="deals-search"
+          viewMode={view}
+          viewModes={["kanban", "list"]}
+          onViewModeChange={setView}
+          filters={[
+            ...(pipelines && pipelines.length > 1
+              ? [
+                  {
+                    id: "pipeline",
+                    label: "Pipeline",
+                    value: pipelineId,
+                    options: pipelines.map((p) => ({ value: p._id, label: p.name })),
+                    onChange: (v: string) => {
+                      setPipelineId(v);
+                      setPage(1);
+                    },
+                  },
+                ]
+              : []),
+            {
+              id: "stage",
+              label: "Stage",
+              value: stageFilter,
+              options: [
+                { value: "", label: "All stages" },
+                ...(pipeline?.stages.map((s) => ({ value: s, label: s })) ?? []),
+              ],
+              onChange: (v) => {
+                setStageFilter(v);
+                setPage(1);
+              },
+            },
+            {
+              id: "status",
+              label: "Status",
+              value: statusFilter,
+              options: [
+                { value: "", label: "All statuses" },
+                { value: "open", label: "Open" },
+                { value: "won", label: "Won" },
+                { value: "lost", label: "Lost" },
+              ],
+              onChange: (v) => {
+                setStatusFilter(v as typeof statusFilter);
+                setPage(1);
+              },
+            },
+          ]}
+        />
+      }
+    >
+      <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-4">
         <KpiCard
           label="Pipeline value"
           value={stats?.pipelineValue ?? 0}
@@ -304,8 +497,8 @@ export function DealsPage() {
           index={0}
         />
         <KpiCard
-          label="Forecast"
-          value={stats?.forecast ?? 0}
+          label="Weighted forecast"
+          value={stats?.weightedForecast ?? stats?.forecast ?? 0}
           format={(n) => formatINR(n, true)}
           index={1}
         />
@@ -316,7 +509,32 @@ export function DealsPage() {
           suffix="%"
           index={2}
         />
+        <KpiCard
+          label="Rotting deals"
+          value={stats?.rottingCount ?? rotting?.length ?? 0}
+          format={(n) => String(n)}
+          index={3}
+        />
       </div>
+
+      {rotting && rotting.length > 0 && (
+        <div
+          className="rounded-card border border-status-amber/30 bg-status-amber/10 p-4"
+          data-testid="rotting-alerts"
+        >
+          <p className="text-sm font-medium text-status-amber">
+            {rotting.length} deal{rotting.length > 1 ? "s" : ""} need attention
+          </p>
+          <ul className="mt-2 space-y-1 text-xs text-text-secondary">
+            {rotting.slice(0, 5).map((r) => (
+              <li key={r.dealId}>
+                {r.title} · {r.stage} · {r.daysStale}d (
+                {r.reason === "overdue_close" ? "overdue close" : "stale stage"})
+              </li>
+            ))}
+          </ul>
+        </div>
+      )}
 
       <Panel
         title={pipeline?.name ?? "Deals pipeline"}
@@ -329,91 +547,191 @@ export function DealsPage() {
             onClick={() => aiMutation.mutate()}
             disabled={aiMutation.isPending || !pipeline}
           >
-            {aiMutation.isPending ? "Analyzing…" : "✨ Which deals are at risk?"}
+            {aiMutation.isPending ? "Analyzing…" : "✨ At-risk AI"}
           </Btn>
         }
       >
         {loading ? (
-          <PanelSkeleton />
+          <PanelSkeleton rows={5} />
+        ) : error ? (
+          <QueryError
+            message={getErrorMessage(error)}
+            onRetry={() => (view === "kanban" ? refetchKanban() : refetchList())}
+          />
         ) : !pipeline ? (
           <EmptyState
             title="No pipeline"
-            description="Seed data or create a pipeline for this client."
+            description="Create a pipeline for this client to track deals."
           />
+        ) : view === "kanban" ? (
+          <>
+            <div
+              ref={boardRef}
+              className="flex gap-3 overflow-x-auto pb-2"
+              data-testid="deals-kanban"
+            >
+              {pipeline.stages.map((stage) => (
+                <KanbanColumn
+                  key={stage}
+                  stage={stage}
+                  deals={
+                    stageFilter && stageFilter !== stage
+                      ? []
+                      : (dealsByStage[stage] ?? []).filter((d) =>
+                          debouncedSearch
+                            ? d.title.toLowerCase().includes(debouncedSearch.toLowerCase())
+                            : true
+                        )
+                  }
+                  onOpenDeal={(d) => {
+                    setSelectedDeal(d);
+                    setDrawerOpen(true);
+                  }}
+                  onDragEnd={handleDragEnd}
+                  onDrag={(_, info) => setDropTarget(resolveDropStage(info))}
+                  dragging={dragging}
+                  setDragging={(id) => {
+                    setDragging(id);
+                    if (!id) setDropTarget(null);
+                  }}
+                  highlight={dropTarget === stage && !!dragging}
+                />
+              ))}
+            </div>
+            {!reducedMotion && dragging && (
+              <p className="mt-3 text-center text-[11px] text-text-muted">
+                Drag a deal card into another column to update its stage
+              </p>
+            )}
+          </>
+        ) : listData && listData.items.length === 0 ? (
+          <EmptyState title="No deals match" description="Try adjusting filters or create a deal." />
         ) : (
-          <div
-            ref={boardRef}
-            className="flex gap-3 overflow-x-auto pb-2"
-            data-testid="deals-kanban"
-          >
-            {pipeline.stages.map((stage) => (
-              <KanbanColumn
-                key={stage}
-                stage={stage}
-                deals={dealsByStage[stage] ?? []}
-                onDragEnd={handleDragEnd}
-                onDrag={handleDrag}
-                dragging={dragging}
-                setDragging={(id) => {
-                  setDragging(id);
-                  if (!id) setDropTarget(null);
-                }}
-                highlight={dropTarget === stage && !!dragging}
+          <>
+            <Table<Deal>
+              data={listData?.items ?? []}
+              keyFn={(d) => d._id}
+              stickyHeader
+              columns={[
+                {
+                  key: "title",
+                  header: "Deal",
+                  render: (deal) => (
+                    <button
+                      type="button"
+                      className="text-left text-text-primary hover:text-accent-cyan"
+                      onClick={() => {
+                        setSelectedDeal(deal);
+                        setDrawerOpen(true);
+                      }}
+                    >
+                      {deal.title}
+                    </button>
+                  ),
+                },
+                {
+                  key: "stage",
+                  header: "Stage",
+                  render: (deal) => deal.stage,
+                },
+                {
+                  key: "value",
+                  header: "Value",
+                  render: (deal) => formatINR(deal.value, true),
+                },
+                {
+                  key: "probability",
+                  header: "Prob.",
+                  render: (deal) => `${deal.probability}%`,
+                },
+                {
+                  key: "status",
+                  header: "Status",
+                  render: (deal) => (
+                    <Badge
+                      variant={
+                        deal.status === "won"
+                          ? "success"
+                          : deal.status === "lost"
+                            ? "danger"
+                            : deal.isRotting
+                              ? "warning"
+                              : "default"
+                      }
+                      size="sm"
+                    >
+                      {deal.status}
+                    </Badge>
+                  ),
+                },
+                {
+                  key: "actions",
+                  header: "",
+                  render: (deal) =>
+                    canManage ? (
+                      <Btn
+                        variant="ghost"
+                        className="text-xs text-status-red"
+                        onClick={() => handleDelete(deal)}
+                      >
+                        Delete
+                      </Btn>
+                    ) : null,
+                },
+              ]}
+            />
+            {listData && listData.total > 20 && (
+              <Pagination
+                page={page}
+                pageSize={20}
+                total={listData.total}
+                onPageChange={setPage}
+                className="mt-4"
               />
-            ))}
-          </div>
-        )}
-
-        {!reducedMotion && dragging && (
-          <p className="mt-3 text-center text-[11px] text-text-muted">
-            Drag a deal card into another column to update its stage
-          </p>
+            )}
+          </>
         )}
       </Panel>
 
       {aiResult && (
         <motion.div
-          initial={{ opacity: 0, y: 12 }}
+          initial={reducedMotion ? false : { opacity: 0, y: 12 }}
           animate={{ opacity: 1, y: 0 }}
           className="glass-card p-5"
           data-testid="deals-at-risk-result"
         >
-          <h3 className="font-heading text-base font-semibold text-text-primary">
-            At-risk deals
-          </h3>
+          <h3 className="font-heading text-base font-semibold">At-risk deals (AI)</h3>
           <p className="mt-2 text-sm text-text-secondary">{aiResult.summary}</p>
-
-          {aiResult.atRiskDeals.length > 0 && (
-            <ul className="mt-4 space-y-3">
-              {aiResult.atRiskDeals.map((d) => (
-                <li
-                  key={`${d.dealId}-${d.title}`}
-                  className="rounded-card border border-border-hairline bg-navy-deep/40 p-3"
-                >
-                  <p className="font-medium text-text-primary">{d.title}</p>
-                  <p className="mt-1 text-xs text-status-amber">{d.risk}</p>
-                  <p className="mt-1 text-sm text-text-secondary">
-                    → {d.recommendation}
-                  </p>
-                </li>
-              ))}
-            </ul>
-          )}
-
-          {aiResult.actions.length > 0 && (
-            <div className="mt-4 border-t border-border-hairline pt-4">
-              <p className="text-[10px] font-semibold uppercase tracking-wider text-text-muted">
-                Recommended actions
-              </p>
-              <ul className="mt-2 list-inside list-disc space-y-1 text-sm text-text-secondary">
-                {aiResult.actions.map((a) => (
-                  <li key={a}>{a}</li>
-                ))}
-              </ul>
-            </div>
-          )}
+          <ContextUsedExpander contextUsed={aiResult.contextUsed} />
         </motion.div>
       )}
-    </div>
+
+      {pipeline && clientId && (
+        <CreateDealModal
+          open={createOpen}
+          onClose={() => setCreateOpen(false)}
+          clientId={clientId}
+          pipeline={pipeline}
+        />
+      )}
+
+      <DealDrawer
+        deal={selectedDeal}
+        open={drawerOpen}
+        onClose={() => setDrawerOpen(false)}
+        onMarkWon={(d) => markWon.mutate(d._id)}
+        onMarkLost={(d) => {
+          setLostDeal(d);
+          setDrawerOpen(false);
+        }}
+      />
+
+      <LostReasonModal
+        open={!!lostDeal}
+        deal={lostDeal}
+        onClose={() => setLostDeal(null)}
+        onSaved={() => queryClient.invalidateQueries({ queryKey: ["deals"] })}
+      />
+    </GrowPageShell>
   );
 }

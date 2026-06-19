@@ -1,12 +1,19 @@
 "use client";
 
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useMemo, useState } from "react";
 import { Reorder, useDragControls, motion } from "framer-motion";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import Link from "next/link";
 import { api } from "@/lib/api";
 import { useClient } from "@/contexts/client-context";
 import { useToast, getErrorMessage } from "@/contexts/toast-context";
+import { useDebouncedValue } from "@/hooks/use-debounced-value";
+import { usePermissions } from "@/hooks/use-permissions";
+import { useReducedMotion } from "@/hooks/use-reduced-motion";
+import {
+  optimisticListUpdate,
+  rollbackListUpdate,
+} from "@/lib/optimistic-mutation";
 import type {
   FunnelDesignResponse,
   FunnelStats,
@@ -21,8 +28,17 @@ import { Panel } from "@/components/ui/panel";
 import { Btn } from "@/components/ui/btn";
 import { EmptyState } from "@/components/ui/empty-state";
 import { PanelSkeleton } from "@/components/ui/skeleton";
+import { ListToolbar } from "@/components/ui/list-toolbar";
+import { Pagination } from "@/components/ui/pagination";
+import { QueryError } from "@/components/ui/query-error";
+import { FormField } from "@/components/ui/form-field";
+import { Input } from "@/components/ui/input";
+import { useConfirm } from "@/components/ui/modal";
+import { GrowPageShell } from "@/components/grow/grow-page-shell";
+import { Badge } from "@/components/ui/badge";
 import { cn } from "@/lib/cn";
 
+const PAGE_SIZE = 10;
 const STEP_TYPES: FunnelStepType[] = ["page", "form", "email", "wait", "condition"];
 
 const STEP_ICON: Record<FunnelStepType, string> = {
@@ -50,11 +66,30 @@ function newStep(type: FunnelStepType): FunnelStep {
   };
 }
 
-function Connector({
-  conversion,
-}: {
-  conversion: number | null | undefined;
-}) {
+function validateStepsClient(
+  steps: FunnelStep[],
+  pages: LandingPage[],
+  forms: LeadForm[]
+): string | null {
+  if (!steps.length) return "Add at least one step";
+  const slugs = new Set(pages.map((p) => p.slug));
+  const formIds = new Set(forms.map((f) => f._id));
+  for (let i = 0; i < steps.length; i++) {
+    const s = steps[i];
+    if (!s.ref.trim()) {
+      return `Step ${i + 1} (${s.type}) needs a reference`;
+    }
+    if (s.type === "page" && pages.length && !slugs.has(s.ref)) {
+      return `Step ${i + 1}: unknown page slug "${s.ref}"`;
+    }
+    if (s.type === "form" && forms.length && !formIds.has(s.ref)) {
+      return `Step ${i + 1}: form not found`;
+    }
+  }
+  return null;
+}
+
+function Connector({ conversion }: { conversion: number | null | undefined }) {
   return (
     <div className="flex shrink-0 flex-col items-center justify-center px-1 md:px-2">
       <div className="hidden h-0.5 w-8 bg-gradient-to-r from-accent-royal/50 to-accent-cyan/50 md:block md:w-12" />
@@ -70,17 +105,19 @@ function StepNode({
   step,
   stats,
   index,
+  reducedMotion,
 }: {
   step: FunnelStep;
   stats?: FunnelStats["steps"][0];
   index: number;
+  reducedMotion: boolean;
 }) {
   return (
     <motion.div
-      layout
-      initial={{ opacity: 0, scale: 0.95 }}
+      layout={!reducedMotion}
+      initial={reducedMotion ? false : { opacity: 0, scale: 0.95 }}
       animate={{ opacity: 1, scale: 1 }}
-      transition={{ delay: index * 0.06 }}
+      transition={reducedMotion ? { duration: 0 } : { delay: index * 0.06 }}
       className={cn(
         "flex min-w-[140px] max-w-[160px] flex-col rounded-card-lg border p-3",
         STEP_COLOR[step.type]
@@ -105,7 +142,7 @@ function StepNode({
             <span className="font-semibold text-text-primary">{stats.entered}</span> entered
           </p>
           <p className="text-text-muted">
-            {stats.conversionFromStart.toFixed(1)}% of start
+            {stats.completed} completed · {stats.conversionFromStart.toFixed(1)}% of start
           </p>
         </div>
       )}
@@ -119,12 +156,14 @@ function StepEditorRow({
   forms,
   onChange,
   onRemove,
+  canWrite,
 }: {
   step: FunnelStep;
   pages: LandingPage[];
   forms: LeadForm[];
   onChange: (s: FunnelStep) => void;
   onRemove: () => void;
+  canWrite: boolean;
 }) {
   const controls = useDragControls();
 
@@ -136,17 +175,21 @@ function StepEditorRow({
       className="rounded-card border border-border-hairline bg-navy-deep/40 p-3"
     >
       <div className="flex items-center gap-2">
-        <button
-          type="button"
-          onPointerDown={(e) => controls.start(e)}
-          className="cursor-grab text-text-muted"
-        >
-          ⠿
-        </button>
+        {canWrite && (
+          <button
+            type="button"
+            onPointerDown={(e) => controls.start(e)}
+            className="cursor-grab text-text-muted"
+            aria-label="Drag to reorder"
+          >
+            ⠿
+          </button>
+        )}
         <select
           value={step.type}
+          disabled={!canWrite}
           onChange={(e) =>
-            onChange({ ...step, type: e.target.value as FunnelStepType })
+            onChange({ ...step, type: e.target.value as FunnelStepType, ref: "" })
           }
           className="rounded-card border border-border-hairline bg-navy-base/40 px-2 py-1 text-xs"
         >
@@ -158,18 +201,27 @@ function StepEditorRow({
         </select>
         <input
           value={step.label}
+          disabled={!canWrite}
           onChange={(e) => onChange({ ...step, label: e.target.value })}
           placeholder="Label"
           className="flex-1 rounded-card border border-border-hairline bg-navy-base/40 px-2 py-1 text-sm"
         />
-        <button type="button" onClick={onRemove} className="text-xs text-status-red">
-          ✕
-        </button>
+        {canWrite && (
+          <button
+            type="button"
+            onClick={onRemove}
+            className="text-xs text-status-red"
+            aria-label="Remove step"
+          >
+            ✕
+          </button>
+        )}
       </div>
       <div className="mt-2">
         {step.type === "page" ? (
           <select
             value={step.ref}
+            disabled={!canWrite}
             onChange={(e) => onChange({ ...step, ref: e.target.value })}
             className="w-full rounded-card border border-border-hairline bg-navy-base/40 px-2 py-1.5 text-sm"
           >
@@ -183,6 +235,7 @@ function StepEditorRow({
         ) : step.type === "form" ? (
           <select
             value={step.ref}
+            disabled={!canWrite}
             onChange={(e) => onChange({ ...step, ref: e.target.value })}
             className="w-full rounded-card border border-border-hairline bg-navy-base/40 px-2 py-1.5 text-sm"
           >
@@ -196,6 +249,7 @@ function StepEditorRow({
         ) : (
           <input
             value={step.ref}
+            disabled={!canWrite}
             onChange={(e) => onChange({ ...step, ref: e.target.value })}
             placeholder={
               step.type === "wait"
@@ -216,22 +270,48 @@ export function FunnelsPage() {
   const { clientId } = useClient();
   const { toast } = useToast();
   const queryClient = useQueryClient();
+  const confirm = useConfirm();
+  const { canWrite, canManage } = usePermissions();
+  const reducedMotion = useReducedMotion();
+
+  const [page, setPage] = useState(1);
+  const [search, setSearch] = useState("");
+  const debouncedSearch = useDebouncedValue(search, 300);
   const [selectedId, setSelectedId] = useState<string | null>(null);
   const [steps, setSteps] = useState<FunnelStep[]>([]);
   const [name, setName] = useState("");
   const [goal, setGoal] = useState("");
   const [aiRationale, setAiRationale] = useState("");
+  const [validationError, setValidationError] = useState<string | null>(null);
 
-  const { data: funnels, isLoading } = useQuery({
-    queryKey: ["funnels", clientId],
+  const listQueryKey = useMemo(
+    () => ["funnels", clientId, page, debouncedSearch] as const,
+    [clientId, page, debouncedSearch]
+  );
+
+  const {
+    data: listData,
+    isLoading,
+    isError,
+    error,
+    refetch,
+  } = useQuery({
+    queryKey: listQueryKey,
     queryFn: async () => {
       const { data } = await api.get<Paginated<MarketingFunnel>>("/funnels", {
-        params: { clientId, pageSize: 50 },
+        params: {
+          clientId,
+          page,
+          pageSize: PAGE_SIZE,
+          ...(debouncedSearch ? { q: debouncedSearch } : {}),
+        },
       });
-      return data.items;
+      return data;
     },
     enabled: !!clientId,
   });
+
+  const funnels = useMemo(() => listData?.items ?? [], [listData?.items]);
 
   const { data: pages } = useQuery({
     queryKey: ["landing-pages", clientId],
@@ -260,17 +340,28 @@ export function FunnelsPage() {
     setSteps(f.steps);
     setName(f.name);
     setAiRationale("");
+    setValidationError(null);
   }, []);
 
   useEffect(() => {
-    if (funnels?.length && !selectedId) {
+    if (!funnels.length) {
+      if (selectedId) setSelectedId(null);
+      return;
+    }
+    if (!selectedId || !funnels.some((f) => f._id === selectedId)) {
       loadFunnel(funnels[0]);
     }
   }, [funnels, selectedId, loadFunnel]);
 
-  const selected = funnels?.find((f) => f._id === selectedId) ?? null;
+  const selected = funnels.find((f) => f._id === selectedId) ?? null;
 
-  const { data: stats } = useQuery({
+  const {
+    data: stats,
+    isLoading: statsLoading,
+    isError: statsError,
+    error: statsErr,
+    refetch: refetchStats,
+  } = useQuery({
     queryKey: ["funnel-stats", selectedId],
     queryFn: async () => {
       const { data } = await api.get<FunnelStats>(`/funnels/${selectedId}/stats`);
@@ -281,19 +372,34 @@ export function FunnelsPage() {
 
   const saveMutation = useMutation({
     mutationFn: async () => {
-      if (!selected) return;
+      if (!selected) throw new Error("No funnel selected");
       const { data } = await api.patch<MarketingFunnel>(`/funnels/${selected._id}`, {
-        name,
+        name: name.trim(),
         steps,
       });
       return data;
     },
+    onMutate: async () => {
+      if (!selected) return;
+      return optimisticListUpdate<MarketingFunnel>({
+        queryClient,
+        queryKey: listQueryKey,
+        itemId: selected._id,
+        patch: { name: name.trim(), steps },
+      });
+    },
     onSuccess: () => {
       toast("Funnel saved", "success");
-      queryClient.invalidateQueries({ queryKey: ["funnels", clientId] });
       queryClient.invalidateQueries({ queryKey: ["funnel-stats"] });
+      setValidationError(null);
     },
-    onError: (e) => toast(getErrorMessage(e)),
+    onError: (e, _v, ctx) => {
+      rollbackListUpdate(queryClient, listQueryKey, ctx?.previous);
+      toast(getErrorMessage(e), "error");
+    },
+    onSettled: () => {
+      queryClient.invalidateQueries({ queryKey: listQueryKey });
+    },
   });
 
   const designMutation = useMutation({
@@ -310,14 +416,14 @@ export function FunnelsPage() {
       setAiRationale(data.rationale);
       toast("Funnel designed — save to keep", "success");
     },
-    onError: (e) => toast(getErrorMessage(e)),
+    onError: (e) => toast(getErrorMessage(e), "error"),
   });
 
   const createMutation = useMutation({
     mutationFn: async () => {
       const { data } = await api.post<MarketingFunnel>("/funnels", {
         clientId,
-        name: name || "New funnel",
+        name: name.trim() || "New funnel",
         steps: steps.length ? steps : [newStep("page"), newStep("form")],
       });
       return data;
@@ -327,8 +433,56 @@ export function FunnelsPage() {
       queryClient.invalidateQueries({ queryKey: ["funnels", clientId] });
       loadFunnel(data);
     },
-    onError: (e) => toast(getErrorMessage(e)),
+    onError: (e) => toast(getErrorMessage(e), "error"),
   });
+
+  const deleteMutation = useMutation({
+    mutationFn: async (funnelId: string) => {
+      await api.delete(`/funnels/${funnelId}`);
+    },
+    onSuccess: () => {
+      toast("Funnel deleted", "success");
+      setSelectedId(null);
+      queryClient.invalidateQueries({ queryKey: ["funnels", clientId] });
+    },
+    onError: (e) => toast(getErrorMessage(e), "error"),
+  });
+
+  const handleSave = () => {
+    if (!name.trim()) {
+      setValidationError("Funnel name is required");
+      return;
+    }
+    const stepErr = validateStepsClient(steps, pages ?? [], forms ?? []);
+    if (stepErr) {
+      setValidationError(stepErr);
+      return;
+    }
+    setValidationError(null);
+    if (selected) saveMutation.mutate();
+    else createMutation.mutate();
+  };
+
+  const handleRemoveStep = async (step: FunnelStep) => {
+    const ok = await confirm({
+      title: "Remove step?",
+      message: `"${step.label || step.type}" will be removed from this funnel.`,
+      confirmLabel: "Remove",
+      variant: "danger",
+    });
+    if (ok) setSteps((prev) => prev.filter((x) => x.id !== step.id));
+  };
+
+  const handleDeleteFunnel = async () => {
+    if (!selected) return;
+    const ok = await confirm({
+      title: "Delete funnel?",
+      message: `"${selected.name}" and all its tracking events will be permanently removed.`,
+      confirmLabel: "Delete",
+      variant: "danger",
+    });
+    if (ok) deleteMutation.mutate(selected._id);
+  };
 
   if (!clientId) {
     return (
@@ -336,76 +490,187 @@ export function FunnelsPage() {
     );
   }
 
+  const dropOffSteps = stats?.steps.filter(
+    (s, i) => i > 0 && (s.conversionFromPrevious ?? 100) < 70
+  );
+
   return (
-    <div className="space-y-6" data-testid="funnels-page">
+    <GrowPageShell
+      testId="funnels-page"
+      title="Marketing funnels"
+      subtitle="Visual funnel builder with step-by-step conversion and drop-off analytics"
+      toolbar={
+        <ListToolbar
+          search={search}
+          onSearchChange={(v) => {
+            setSearch(v);
+            setPage(1);
+          }}
+          searchPlaceholder="Search funnels…"
+          testId="funnels-search"
+        />
+      }
+    >
       <Panel
         title="Funnels"
         subtitle="Connected steps with step-by-step conversion tracking"
         action={
-          <div className="flex flex-wrap gap-2">
-            <Btn variant="ghost" className="text-xs" onClick={() => createMutation.mutate()}>
-              + New funnel
-            </Btn>
-            <Btn
-              className="text-xs"
-              onClick={() => (selected ? saveMutation.mutate() : createMutation.mutate())}
-              disabled={!steps.length}
-            >
-              Save
-            </Btn>
-          </div>
+          canWrite ? (
+            <div className="flex flex-wrap gap-2">
+              <Btn
+                variant="ghost"
+                className="text-xs"
+                data-testid="new-funnel-btn"
+                onClick={() => {
+                  setSelectedId(null);
+                  setName("");
+                  setSteps([newStep("page"), newStep("form")]);
+                  setAiRationale("");
+                }}
+                disabled={createMutation.isPending}
+              >
+                + New funnel
+              </Btn>
+              <Btn
+                className="text-xs"
+                data-testid="save-funnel-btn"
+                onClick={handleSave}
+                disabled={saveMutation.isPending || createMutation.isPending || !steps.length}
+              >
+                {saveMutation.isPending || createMutation.isPending ? "Saving…" : "Save"}
+              </Btn>
+              {canManage && selected && (
+                <Btn
+                  variant="danger"
+                  className="text-xs"
+                  data-testid="delete-funnel-btn"
+                  onClick={handleDeleteFunnel}
+                  disabled={deleteMutation.isPending}
+                >
+                  Delete
+                </Btn>
+              )}
+            </div>
+          ) : undefined
         }
       >
         {isLoading ? (
-          <PanelSkeleton />
-        ) : !funnels?.length && !steps.length ? (
+          <PanelSkeleton rows={5} />
+        ) : isError ? (
+          <QueryError message={getErrorMessage(error)} onRetry={() => refetch()} />
+        ) : !funnels.length && !selectedId ? (
           <EmptyState
-            title="No funnels yet"
-            description="Design a funnel with AI or create one manually."
-            action={<Btn onClick={() => createMutation.mutate()}>Create funnel</Btn>}
+            title={debouncedSearch ? "No funnels match" : "No funnels yet"}
+            description={
+              debouncedSearch
+                ? "Try a different search term."
+                : "Design a funnel with AI or create one manually."
+            }
+            action={
+              canWrite ? (
+                <Btn data-testid="create-funnel-btn" onClick={() => createMutation.mutate()}>
+                  Create funnel
+                </Btn>
+              ) : undefined
+            }
           />
         ) : (
           <>
+            {listData && listData.total > PAGE_SIZE && (
+              <Pagination
+                page={page}
+                pageSize={PAGE_SIZE}
+                total={listData.total}
+                onPageChange={setPage}
+                className="mb-4"
+              />
+            )}
+
             <div className="mb-4 flex flex-wrap gap-2">
-              {funnels?.map((f) => (
+              {funnels.map((f) => (
                 <button
                   key={f._id}
                   type="button"
                   onClick={() => loadFunnel(f)}
                   className={cn(
-                    "rounded-full border px-3 py-1 text-xs",
+                    "rounded-full border px-3 py-1 text-xs transition-colors",
                     selectedId === f._id
                       ? "border-accent-cyan text-accent-cyan"
-                      : "border-border-hairline text-text-muted"
+                      : "border-border-hairline text-text-muted hover:border-accent-cyan/40"
                   )}
+                  data-testid={`funnel-tab-${f._id}`}
                 >
                   {f.name}
                 </button>
               ))}
             </div>
 
-            <input
-              value={name}
-              onChange={(e) => setName(e.target.value)}
-              className="mb-4 w-full max-w-md rounded-card border border-border-hairline bg-navy-deep/40 px-3 py-2 font-heading text-sm"
-              placeholder="Funnel name"
-            />
+            <FormField label="Funnel name" name="funnelName" required error={validationError ?? undefined}>
+              <Input
+                id="funnelName"
+                name="funnelName"
+                value={name}
+                disabled={!canWrite}
+                onChange={(e) => {
+                  setName(e.target.value);
+                  if (validationError) setValidationError(null);
+                }}
+                placeholder="Funnel name"
+                data-testid="funnel-name-input"
+              />
+            </FormField>
 
-            {stats && (
-              <div className="mb-6 flex items-center gap-4 text-sm">
-                <span className="text-text-muted">
-                  Overall conversion:{" "}
-                  <span className="font-semibold text-accent-cyan">
-                    {stats.overallConversion.toFixed(1)}%
-                  </span>
-                </span>
+            {statsLoading ? (
+              <div className="my-4">
+                <PanelSkeleton rows={1} />
               </div>
-            )}
+            ) : statsError ? (
+              <QueryError
+                message={getErrorMessage(statsErr)}
+                onRetry={() => refetchStats()}
+                className="my-4"
+              />
+            ) : stats ? (
+              <div className="my-4 space-y-3">
+                <div className="flex flex-wrap items-center gap-4 text-sm">
+                  <span className="text-text-muted">
+                    Overall conversion:{" "}
+                    <span className="font-semibold text-accent-cyan">
+                      {stats.overallConversion.toFixed(1)}%
+                    </span>
+                  </span>
+                </div>
+                {dropOffSteps && dropOffSteps.length > 0 && (
+                  <div
+                    className="rounded-card border border-status-amber/30 bg-status-amber/5 p-3"
+                    data-testid="funnel-dropoff"
+                  >
+                    <p className="type-caption font-semibold text-status-amber">
+                      Stage drop-off alerts
+                    </p>
+                    <ul className="mt-2 space-y-1 text-xs text-text-secondary">
+                      {stats.steps.map((s, i) => {
+                        if (i === 0) return null;
+                        const drop = 100 - (s.conversionFromPrevious ?? 100);
+                        return (
+                          <li key={s.index} className="flex flex-wrap items-center gap-2">
+                            <span>{steps[i]?.label ?? `Step ${i + 1}`}</span>
+                            <Badge
+                              variant={drop > 30 ? "danger" : drop > 15 ? "warning" : "muted"}
+                              size="sm"
+                            >
+                              {drop.toFixed(0)}% drop from previous
+                            </Badge>
+                          </li>
+                        );
+                      })}
+                    </ul>
+                  </div>
+                )}
+              </div>
+            ) : null}
 
-            <div
-              className="mb-8 overflow-x-auto pb-2"
-              data-testid="funnel-flow"
-            >
+            <div className="mb-8 overflow-x-auto pb-2" data-testid="funnel-flow">
               <div className="flex min-w-min items-center gap-0 px-1">
                 {steps.map((step, i) => (
                   <div key={step.id} className="flex items-center">
@@ -413,80 +678,87 @@ export function FunnelsPage() {
                       step={step}
                       stats={stats?.steps[i]}
                       index={i}
+                      reducedMotion={reducedMotion}
                     />
                     {i < steps.length - 1 && (
-                      <Connector
-                        conversion={stats?.steps[i + 1]?.conversionFromPrevious}
-                      />
+                      <Connector conversion={stats?.steps[i + 1]?.conversionFromPrevious} />
                     )}
                   </div>
                 ))}
               </div>
             </div>
 
-            <div className="mb-6 rounded-card-lg border border-accent-royal/25 bg-accent-royal/5 p-4">
-              <p className="text-[10px] font-semibold uppercase tracking-wider text-accent-cyan">
-                AI: Design a funnel
-              </p>
-              <div className="mt-2 flex flex-col gap-2 sm:flex-row">
-                <input
-                  value={goal}
-                  onChange={(e) => setGoal(e.target.value)}
-                  placeholder="Design a funnel to achieve… e.g. 100 gym sign-ups in Q3"
-                  className="flex-1 rounded-card border border-border-hairline bg-navy-base/40 px-3 py-2 text-sm"
-                  data-testid="funnel-goal-input"
-                />
-                <Btn
-                  variant="ghost"
-                  className="text-xs shrink-0"
-                  data-testid="funnel-design-btn"
-                  onClick={() => designMutation.mutate()}
-                  disabled={designMutation.isPending}
-                >
-                  {designMutation.isPending ? "Designing…" : "✨ Design funnel"}
-                </Btn>
+            {canWrite && (
+              <div className="mb-6 rounded-card-lg border border-accent-royal/25 bg-accent-royal/5 p-4">
+                <p className="text-[10px] font-semibold uppercase tracking-wider text-accent-cyan">
+                  AI: Design a funnel
+                </p>
+                <div className="mt-2 flex flex-col gap-2 sm:flex-row">
+                  <input
+                    value={goal}
+                    onChange={(e) => setGoal(e.target.value)}
+                    placeholder="Design a funnel to achieve… e.g. 100 gym sign-ups in Q3"
+                    className="flex-1 rounded-card border border-border-hairline bg-navy-base/40 px-3 py-2 text-sm"
+                    data-testid="funnel-goal-input"
+                  />
+                  <Btn
+                    variant="ghost"
+                    className="text-xs shrink-0"
+                    data-testid="funnel-design-btn"
+                    onClick={() => designMutation.mutate()}
+                    disabled={designMutation.isPending}
+                  >
+                    {designMutation.isPending ? "Designing…" : "✨ Design funnel"}
+                  </Btn>
+                </div>
+                {aiRationale && (
+                  <p className="mt-2 text-xs text-text-secondary">{aiRationale}</p>
+                )}
               </div>
-              {aiRationale && (
-                <p className="mt-2 text-xs text-text-secondary">{aiRationale}</p>
-              )}
-            </div>
+            )}
 
             <div className="space-y-2">
-              <div className="mb-2 flex flex-wrap gap-1">
-                {STEP_TYPES.map((t) => (
-                  <Btn
-                    key={t}
-                    variant="ghost"
-                    className="text-[10px] px-2 py-1 capitalize"
-                    onClick={() => setSteps((prev) => [...prev, newStep(t)])}
-                  >
-                    + {t}
-                  </Btn>
-                ))}
-              </div>
-              <Reorder.Group axis="y" values={steps} onReorder={setSteps} className="space-y-2">
+              {canWrite && (
+                <div className="mb-2 flex flex-wrap gap-1">
+                  {STEP_TYPES.map((t) => (
+                    <Btn
+                      key={t}
+                      variant="ghost"
+                      className="text-[10px] px-2 py-1 capitalize"
+                      onClick={() => setSteps((prev) => [...prev, newStep(t)])}
+                    >
+                      + {t}
+                    </Btn>
+                  ))}
+                </div>
+              )}
+              <Reorder.Group
+                axis="y"
+                values={steps}
+                onReorder={setSteps}
+                className="space-y-2"
+              >
                 {steps.map((step) => (
                   <StepEditorRow
                     key={step.id}
                     step={step}
                     pages={pages ?? []}
                     forms={forms ?? []}
+                    canWrite={canWrite}
                     onChange={(s) =>
                       setSteps((prev) => prev.map((x) => (x.id === s.id ? s : x)))
                     }
-                    onRemove={() =>
-                      setSteps((prev) => prev.filter((x) => x.id !== step.id))
-                    }
+                    onRemove={() => handleRemoveStep(step)}
                   />
                 ))}
               </Reorder.Group>
             </div>
 
-            {steps.some((s) => s.type === "page" && s.ref) && (
+            {steps.some((s) => s.type === "page" && s.ref) && selectedId && (
               <p className="mt-4 text-xs text-text-muted">
                 Track page visits:{" "}
                 <Link
-                  href={`/p/${steps.find((s) => s.type === "page")?.ref}?funnel=${selectedId ?? ""}&step=0`}
+                  href={`/p/${steps.find((s) => s.type === "page")?.ref}?funnel=${selectedId}&step=0`}
                   className="text-accent-cyan hover:underline"
                   target="_blank"
                 >
@@ -497,6 +769,6 @@ export function FunnelsPage() {
           </>
         )}
       </Panel>
-    </div>
+    </GrowPageShell>
   );
 }

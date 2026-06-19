@@ -814,6 +814,14 @@ export interface PageTheme {
   background: string;
   accent: string;
   font: string;
+  abVariant?: "A" | "B" | null;
+  abParentId?: string | null;
+}
+
+export interface FormStats {
+  formId: string;
+  submissionCount: number;
+  leadsThisMonth: number;
 }
 
 export interface LandingPage {

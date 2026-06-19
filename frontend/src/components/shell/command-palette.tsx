@@ -20,7 +20,7 @@ import type {
 } from "@/lib/types";
 import { Markdown } from "@/components/ui/markdown";
 import { cn } from "@/lib/cn";
-import { allNavItems, NAV_SECONDARY } from "@/lib/nav";
+import { allNavItems } from "@/lib/nav";
 
 type PaletteContextValue = {
   open: boolean;
@@ -278,9 +278,6 @@ function CommandPaletteDialog({
                 }}
               >
                 {n.label}
-                {NAV_SECONDARY.some((s) => s.href === n.href) && (
-                  <span className="ml-2 text-[10px] text-text-muted">secondary</span>
-                )}
               </button>
             ))}
           </div>

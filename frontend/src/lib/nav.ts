@@ -5,82 +5,110 @@ export type NavItem = {
   label: string;
   /** Shorter label for mobile tab bar */
   shortLabel?: string;
+  /** Icon key for sidebar (see nav-icons.tsx) */
+  icon?: string;
 };
 
 export type NavGroup = {
   id: string;
   label: string;
   items: NavItem[];
+  /** When set, group is only shown for these roles */
+  roles?: Array<"founder" | "manager" | "member">;
+  /** Initial expanded state in sidebar */
+  defaultOpen?: boolean;
 };
 
 /** Always visible at top of sidebar */
 export const NAV_PRIMARY: NavItem[] = [
-  { href: "/", label: "Dashboard", shortLabel: "Home" },
-  { href: "/strategist", label: "AI Strategist", shortLabel: "AI" },
-  { href: "/agency", label: "Agency", shortLabel: "Agency" },
+  { href: "/", label: "Dashboard", shortLabel: "Home", icon: "dashboard" },
 ];
 
+/** All modules grouped for sidebar — nothing palette-only */
 export const NAV_GROUPS: NavGroup[] = [
+  {
+    id: "ai",
+    label: "AI",
+    defaultOpen: true,
+    items: [
+      { href: "/strategist", label: "AI Strategist", shortLabel: "AI", icon: "strategist" },
+      { href: "/studio", label: "Studio", icon: "studio" },
+      { href: "/content", label: "Content Planner", icon: "content" },
+    ],
+  },
   {
     id: "grow",
     label: "Grow",
+    defaultOpen: true,
     items: [
-      { href: "/contacts", label: "CRM" },
-      { href: "/deals", label: "Pipeline" },
-      { href: "/funnels", label: "Funnels" },
-      { href: "/forms", label: "Forms" },
+      { href: "/contacts", label: "CRM", icon: "contacts" },
+      { href: "/growth/opportunities", label: "Opportunities", icon: "opportunities" },
+      { href: "/deals", label: "Pipeline", icon: "deals" },
+      { href: "/funnels", label: "Funnels", icon: "funnels" },
+      { href: "/forms", label: "Forms", icon: "forms" },
+      { href: "/landing-pages", label: "Landing Pages", icon: "landing" },
+      { href: "/campaigns", label: "Campaigns", icon: "campaigns" },
     ],
   },
   {
     id: "engage",
     label: "Engage",
+    defaultOpen: true,
     items: [
-      { href: "/email", label: "Email" },
-      { href: "/inbox", label: "SMS / WhatsApp", shortLabel: "Inbox" },
-      { href: "/social", label: "Social" },
-      { href: "/workflows", label: "Automation" },
+      { href: "/email", label: "Email", icon: "email" },
+      { href: "/inbox", label: "SMS / WhatsApp", shortLabel: "Inbox", icon: "inbox" },
+      { href: "/social", label: "Social", icon: "social" },
+      { href: "/workflows", label: "Automation", icon: "workflows" },
     ],
   },
   {
     id: "analyze",
     label: "Analyze",
     items: [
-      { href: "/analytics", label: "Analytics", shortLabel: "Stats" },
-      { href: "/seo", label: "SEO" },
-      { href: "/ads", label: "Ads" },
-      { href: "/reviews", label: "Reviews" },
+      { href: "/analytics", label: "Analytics", shortLabel: "Stats", icon: "analytics" },
+      { href: "/seo", label: "SEO", icon: "seo" },
+      { href: "/ads", label: "Ads", icon: "ads" },
+      { href: "/reviews", label: "Reviews", icon: "reviews" },
+      { href: "/dashboards", label: "Dashboard Builder", icon: "dashboards" },
+      { href: "/reports", label: "Reports", icon: "reports" },
     ],
   },
   {
     id: "run",
     label: "Run",
     items: [
-      { href: "/appointments", label: "Calendar" },
-      { href: "/invoices", label: "Invoicing" },
-      { href: "/tasks", label: "Tasks" },
-      { href: "/clients", label: "Clients" },
-      { href: "/settings", label: "Settings" },
+      { href: "/appointments", label: "Calendar", icon: "appointments" },
+      { href: "/tasks", label: "Tasks", icon: "tasks" },
+      { href: "/invoices", label: "Invoicing", icon: "invoices" },
+      { href: "/clients", label: "Clients", icon: "clients" },
+      { href: "/clients/setup", label: "Client setup", icon: "setup" },
+      { href: "/clients/profile", label: "Client profile", icon: "profile" },
+      { href: "/agency", label: "Agency", shortLabel: "Agency", icon: "agency" },
+      { href: "/billing", label: "Billing", icon: "billing" },
+      { href: "/settings", label: "Settings", icon: "settings" },
+    ],
+  },
+  {
+    id: "founder",
+    label: "Founder",
+    roles: ["founder"],
+    defaultOpen: true,
+    items: [
+      { href: "/founder", label: "Founder dashboard", icon: "founder" },
+      { href: "/founder/readiness", label: "Setup checklist", icon: "checklist" },
     ],
   },
 ];
 
-/** Secondary routes — command palette only (keeps sidebar uncluttered) */
-export const NAV_SECONDARY: NavItem[] = [
-  { href: "/campaigns", label: "Campaigns" },
-  { href: "/content", label: "Content Planner" },
-  { href: "/studio", label: "Studio" },
-  { href: "/landing-pages", label: "Landing Pages" },
-  { href: "/dashboards", label: "Dashboard Builder" },
-  { href: "/reports", label: "Reports" },
-  { href: "/billing", label: "Billing" },
-];
+/** @deprecated All routes are in NAV_GROUPS — kept for palette filter compat */
+export const NAV_SECONDARY: NavItem[] = [];
+
+export function navGroupsForRole(role?: string): NavGroup[] {
+  return NAV_GROUPS.filter((g) => !g.roles || (role && g.roles.includes(role as "founder")));
+}
 
 export function allNavItems(): NavItem[] {
-  return [
-    ...NAV_PRIMARY,
-    ...NAV_GROUPS.flatMap((g) => g.items),
-    ...NAV_SECONDARY,
-  ];
+  return [...NAV_PRIMARY, ...NAV_GROUPS.flatMap((g) => g.items)];
 }
 
 export function isNavActive(pathname: string, href: string): boolean {

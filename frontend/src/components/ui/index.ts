@@ -35,6 +35,7 @@ export { DownloadReportBtn } from "./download-report-btn";
 export { PageLoader } from "./page-loader";
 export { PageShell, PageHeader, PageContent } from "./page-shell";
 export { StatTrend } from "./stat-trend";
+export { Sparkline } from "./sparkline";
 export {
   ChartWrapper,
   LazyChartBoundary,

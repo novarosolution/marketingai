@@ -167,6 +167,7 @@ export interface ClientHealthRow {
   healthScore: number;
   roas: number;
   activeDeals?: number;
+  pipelineValue?: number;
   overdueInvoices?: number;
   pendingApprovals?: number;
   lastActivityAt?: string | null;
@@ -177,10 +178,21 @@ export interface ClientHealthRow {
 export interface FounderDashboard {
   clientCount: number;
   totalActiveDeals: number;
+  totalPipelineValue: number;
   totalOverdueInvoices: number;
   totalPendingApprovals: number;
   avgHealthScore: number;
   clients: ClientHealthRow[];
+  recentActivity: FounderActivityItem[];
+}
+
+export interface FounderActivityItem {
+  kind: string;
+  at?: string;
+  title: string;
+  meta: Record<string, string | undefined>;
+  clientId?: string;
+  clientName?: string;
 }
 
 export type ReadinessStatus = "done" | "missing" | "partial";
@@ -504,6 +516,15 @@ export interface OverviewResponse {
     spend: number | null;
     revenue: number | null;
   };
+}
+
+export interface CrmSummary {
+  clientId: string;
+  mqlCount: number;
+  sqlCount: number;
+  openDeals: number;
+  pipelineValue: number;
+  pendingApprovals: number;
 }
 
 export interface TimeseriesPoint {
@@ -1172,19 +1193,49 @@ export interface BrandKit {
   updatedAt: string;
 }
 
-export interface StudioGenerateResponse {
-  kind: string;
-  output: string;
-  variants: string[];
-  contextUsed?: ContextUsedSummary | null;
-}
-
 export interface ImageProviderAttempt {
   provider: string;
   ok: boolean;
   skipped?: boolean;
   error?: string;
   model?: string;
+}
+
+export interface StudioGenerateResponse {
+  kind: string;
+  output: string;
+  variants: string[];
+  contextUsed?: ContextUsedSummary | null;
+  modelProvider?: string;
+  model?: string;
+  historyId?: string;
+  aiTrace?: AITrace;
+  recommendedLabel?: string;
+  recommendedReason?: string;
+}
+
+export interface StudioQuickEditResponse {
+  output: string;
+  variants: string[];
+  modelProvider?: string;
+  model?: string;
+  action?: string;
+}
+
+export interface StudioEnhancePromptResponse {
+  prompt: string;
+  negativePrompt?: string;
+  modelProvider?: string;
+  model?: string;
+}
+
+export interface StudioImageItem {
+  assetId: string;
+  url: string;
+  thumbnailUrl?: string;
+  caption?: string;
+  altText?: string;
+  seed?: number | null;
 }
 
 export interface StudioImageGenerateResponse {
@@ -1194,9 +1245,23 @@ export interface StudioImageGenerateResponse {
   caption: string;
   altText: string;
   imagePrompt: string;
+  negativePrompt?: string;
   imageProvider: string;
   providerAttempts?: ImageProviderAttempt[];
+  images?: StudioImageItem[];
+  historyId?: string;
   contextUsed?: ContextUsedSummary | null;
+}
+
+export interface StudioHistoryItem {
+  _id: string;
+  clientId: string;
+  kind: string;
+  contentType: string;
+  favorite?: boolean;
+  outputData: Record<string, unknown>;
+  inputData: Record<string, unknown>;
+  createdAt: string;
 }
 
 export interface RankHistoryPoint {
@@ -1622,6 +1687,36 @@ export interface AISettings {
   budgetPrefersFreeThresholdPct: number;
   featureModes: Record<string, CascadeMode>;
   freeTextProviderOrder: string[];
+  featureProviderOverrides?: Record<string, string>;
+}
+
+export interface AITrace {
+  feature?: string;
+  mode?: string;
+  draftProvider?: string;
+  draftModel?: string;
+  finalProvider?: string;
+  finalModel?: string;
+  latencyMs?: number;
+  chain?: { provider: string; ok?: boolean; error?: string; skipped?: boolean; model?: string }[];
+  substitutions?: string[];
+  forcedProvider?: string;
+  recommendedLabel?: string;
+  recommendedReason?: string;
+  cached?: boolean;
+  budgetUsedPct?: number;
+}
+
+export interface AICompareResult {
+  provider: string;
+  model?: string;
+  providerLabel?: string;
+  output: string;
+  latencyMs?: number;
+  ok: boolean;
+  error?: string | null;
+  imageBase64?: string;
+  mimeType?: string;
 }
 
 export interface AIProviderStatus {
@@ -1651,15 +1746,14 @@ export interface AIFeatureModeEntry {
   modeLabel: string;
   endpoint: string;
   description: string;
+  recommendedLabel?: string;
+  recommendedReason?: string;
+  assignedProvider?: string;
 }
 
-export interface CascadeTrace {
+export interface CascadeTrace extends AITrace {
   feature: string;
   mode: CascadeMode;
-  draftProvider?: string | null;
-  finalProvider?: string | null;
-  cached?: boolean;
-  budgetUsedPct?: number;
 }
 
 export interface AIDemoResult {

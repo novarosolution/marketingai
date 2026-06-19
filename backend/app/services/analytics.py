@@ -255,3 +255,26 @@ async def get_sources(
     ]
 
     return {"clientId": client_id, "range": range_key, "sources": sources}
+
+
+async def get_crm_summary(
+    db: AsyncIOMotorDatabase,
+    client_id: str,
+) -> dict[str, Any]:
+    """CRM counts for dashboard KPIs — MQL/SQL, open deals, pipeline value, approvals."""
+    client_oid = parse_object_id(client_id, "clientId")
+    mql = await db.contacts.count_documents({"clientId": client_oid, "lifecycleStage": "mql"})
+    sql = await db.contacts.count_documents({"clientId": client_oid, "lifecycleStage": "sql"})
+    open_deals = await db.deals.find({"clientId": client_oid, "status": "open"}).to_list(500)
+    pipeline_value = sum(float(d.get("value", 0) or 0) for d in open_deals)
+    pending = await db.approval_requests.count_documents(
+        {"clientId": client_oid, "status": "pending"}
+    )
+    return {
+        "clientId": client_id,
+        "mqlCount": mql,
+        "sqlCount": sql,
+        "openDeals": len(open_deals),
+        "pipelineValue": round(pipeline_value, 2),
+        "pendingApprovals": pending,
+    }

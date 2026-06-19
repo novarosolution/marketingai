@@ -9,6 +9,7 @@ from app.db import get_db
 from app.dependencies.auth import get_current_user
 from app.models.analytics import (
     ChannelsResponse,
+    CrmSummaryResponse,
     FunnelResponse,
     OverviewResponse,
     RangeKey,
@@ -16,6 +17,7 @@ from app.models.analytics import (
     TimeseriesResponse,
 )
 from app.models.attribution import AttributionModel, AttributionResponse
+from app.services.client_access import assert_client_in_team
 from app.services import analytics as analytics_service
 from app.services.attribution import compute_attribution
 
@@ -32,6 +34,18 @@ async def analytics_overview(
     """KPIs (ROAS, leads, conversion, spend vs budget) with period-over-period deltas."""
     data = await analytics_service.get_overview(db, client_id, range)
     return OverviewResponse.model_validate(data)
+
+
+@router.get("/crm-summary", response_model=CrmSummaryResponse)
+async def analytics_crm_summary(
+    user: dict = Depends(get_current_user),
+    client_id: str = Query(..., alias="clientId"),
+    db: AsyncIOMotorDatabase = Depends(get_db),
+) -> CrmSummaryResponse:
+    """CRM KPIs for dashboard — MQL/SQL counts, pipeline value, pending approvals."""
+    await assert_client_in_team(db, user, client_id)
+    data = await analytics_service.get_crm_summary(db, client_id)
+    return CrmSummaryResponse.model_validate(data)
 
 
 @router.get("/timeseries", response_model=TimeseriesResponse)

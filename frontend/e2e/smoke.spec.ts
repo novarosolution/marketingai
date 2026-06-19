@@ -1,29 +1,19 @@
-import { test, expect } from "@playwright/test";
-
-const DEMO_EMAIL = process.env.PLAYWRIGHT_DEMO_EMAIL ?? "priya@novaro.in";
-const DEMO_PASSWORD = process.env.PLAYWRIGHT_DEMO_PASSWORD ?? "novaro123";
-const API_URL = process.env.PLAYWRIGHT_API_URL ?? "http://localhost:8000";
-
-async function login(page: import("@playwright/test").Page) {
-  await page.goto("/login");
-  await page.getByTestId("login-email").fill(DEMO_EMAIL);
-  await page.getByTestId("login-password").fill(DEMO_PASSWORD);
-  await page.getByTestId("login-submit").click();
-  await expect(page).toHaveURL("/", { timeout: 15_000 });
-}
+import { test, expect } from "./dashboard-fixture";
+import { mainNav, mockAiChatStream, mockAiSummarizeContact, ensureClientSelected } from "./helpers";
 
 test.describe("Novaro smoke tests", () => {
-  test("login and dashboard loads KPIs", async ({ page }) => {
-    await login(page);
+  test("dashboard loads KPIs", async ({ page }) => {
+    await page.goto("/");
     await expect(page.getByTestId("dashboard-page")).toBeVisible({ timeout: 15_000 });
     await expect(page.getByTestId("dashboard-kpis")).toBeVisible({ timeout: 15_000 });
-    await expect(page.getByText("ROAS")).toBeVisible();
+    await expect(page.getByTestId("kpi-leads")).toBeVisible({ timeout: 15_000 });
+    await expect(page.getByTestId("dashboard-kpis").getByText("Leads")).toBeVisible();
     await expect(page.getByTestId("dashboard-quick-actions")).toBeVisible();
-    await expect(page.getByText("Live")).toBeVisible();
+    await expect(page.getByLabel(/live data — auto-refreshes/i)).toBeVisible();
   });
 
   test("dashboard range toggle updates KPI query", async ({ page }) => {
-    await login(page);
+    await page.goto("/");
     await expect(page.getByTestId("dashboard-page")).toBeVisible({ timeout: 15_000 });
 
     const range7d = page.getByTestId("range-7d");
@@ -33,8 +23,8 @@ test.describe("Novaro smoke tests", () => {
   });
 
   test("grouped sidebar navigation visible", async ({ page }) => {
-    await login(page);
-    await expect(page.getByRole("navigation", { name: "Main navigation" })).toBeVisible();
+    await page.goto("/");
+    await expect(mainNav(page)).toBeVisible();
     await expect(page.getByText("Grow")).toBeVisible();
     await expect(page.getByText("Engage")).toBeVisible();
     await expect(page.getByText("Analyze")).toBeVisible();
@@ -44,46 +34,33 @@ test.describe("Novaro smoke tests", () => {
   });
 
   test("command palette opens with keyboard shortcut", async ({ page }) => {
-    await login(page);
-    await page.keyboard.press("Meta+k");
+    await page.goto("/");
+    const mod = process.platform === "darwin" ? "Meta" : "Control";
+    await page.keyboard.press(`${mod}+k`);
     await expect(page.getByRole("dialog", { name: "Command palette" })).toBeVisible();
     await expect(page.getByPlaceholder(/Ask anything/i)).toBeVisible();
   });
 
   test("settings page loads integrations hub", async ({ page }) => {
-    await login(page);
     await page.goto("/settings");
-    await expect(page.getByText("Integrations hub")).toBeVisible({ timeout: 15_000 });
+    await expect(page.getByRole("heading", { name: "Integrations hub" })).toBeVisible({
+      timeout: 15_000,
+    });
     await expect(page.getByText("WhatsApp Business")).toBeVisible();
   });
 
   test("send a chat message with mocked AI stream", async ({ page }) => {
-    await login(page);
-
-    await page.route(`${API_URL}/api/ai/chat`, async (route) => {
-      const body =
-        'data: {"text":"Hello from mocked AI"}\n\n' +
-        'data: {"done":true,"conversationId":"mock-conv-1"}\n\n';
-      await route.fulfill({
-        status: 200,
-        headers: {
-          "Content-Type": "text/event-stream",
-          "Cache-Control": "no-cache",
-        },
-        body,
-      });
-    });
+    await mockAiChatStream(page, "Hello from mocked AI", "mock-conv-1");
 
     await page.goto("/strategist");
     await page.getByTestId("chat-input").fill("What should we focus on this week?");
     await page.getByTestId("chat-send").click();
 
-    await expect(page.getByText("What should we focus on this week?")).toBeVisible();
+    await expect(page.getByRole("paragraph").filter({ hasText: "What should we focus on this week?" })).toBeVisible();
     await expect(page.getByText("Hello from mocked AI")).toBeVisible({ timeout: 10_000 });
   });
 
   test("contacts page: search, drawer, AI summary (mocked)", async ({ page }) => {
-    await login(page);
     await page.goto("/contacts");
     await expect(page.getByTestId("contacts-page")).toBeVisible({ timeout: 15_000 });
 
@@ -96,17 +73,11 @@ test.describe("Novaro smoke tests", () => {
     await firstContact.click();
     await expect(page.getByTestId("contact-drawer")).toBeVisible({ timeout: 5_000 });
 
-    await page.route(`${API_URL}/api/ai/crm/summarize-contact`, async (route) => {
-      await route.fulfill({
-        status: 200,
-        contentType: "application/json",
-        body: JSON.stringify({
-          contactId: "mock",
-          summary: "High-intent lead from Meta ads. Budget discussed on last call.",
-          nextStep: "Send WhatsApp follow-up with case study — do not auto-send.",
-        }),
-      });
-    });
+    await mockAiSummarizeContact(
+      page,
+      "High-intent lead from Meta ads. Budget discussed on last call.",
+      "Send WhatsApp follow-up with case study — do not auto-send."
+    );
 
     await page.getByTestId("ai-summarize-btn").click();
     await expect(page.getByTestId("ai-summary")).toBeVisible({ timeout: 10_000 });
@@ -114,7 +85,6 @@ test.describe("Novaro smoke tests", () => {
   });
 
   test("contacts page loads and opens drawer", async ({ page }) => {
-    await login(page);
     await page.goto("/contacts");
     await expect(page.getByTestId("contacts-page")).toBeVisible({ timeout: 15_000 });
 
@@ -125,16 +95,49 @@ test.describe("Novaro smoke tests", () => {
     }
   });
 
-  test("deals kanban page loads", async ({ page }) => {
-    await login(page);
+  test("deals pipeline: KPIs, rotting alerts, kanban, drawer", async ({ page }) => {
+    await ensureClientSelected(page);
     await page.goto("/deals");
     await expect(page.getByTestId("deals-page")).toBeVisible({ timeout: 15_000 });
-    await expect(page.getByText("Pipeline value")).toBeVisible();
-    await expect(page.getByTestId("deals-kanban")).toBeVisible({ timeout: 10_000 });
+    await expect(page.getByText("Weighted forecast")).toBeVisible();
+    const kanban = page.getByTestId("deals-kanban");
+    if (await kanban.isVisible().catch(() => false)) {
+      await expect(kanban).toBeVisible();
+    } else {
+      await page.getByRole("button", { name: "Board" }).click();
+      await expect(kanban).toBeVisible({ timeout: 15_000 });
+    }
+
+    const firstCard = page.locator("[data-testid^='deal-card-']").first();
+    if (await firstCard.isVisible()) {
+      await firstCard.click();
+      await expect(page.getByTestId("deal-drawer")).toBeVisible({ timeout: 5_000 });
+    }
+
+    await page.getByRole("button", { name: "List" }).click();
+    await expect(page.getByTestId("deals-search")).toBeVisible();
+  });
+
+  test("funnels page: search, flow, stats", async ({ page }) => {
+    await page.goto("/funnels");
+    await expect(page.getByTestId("funnels-page")).toBeVisible({ timeout: 15_000 });
+    await expect(page.getByTestId("funnels-search")).toBeVisible();
+
+    const search = page.getByTestId("funnels-search").getByRole("searchbox");
+    await search.fill("Lead");
+    await expect(search).toHaveValue("Lead");
+
+    const flow = page.getByTestId("funnel-flow");
+    if (await flow.isVisible()) {
+      await expect(flow).toBeVisible();
+      const step = page.locator("[data-testid^='funnel-step-']").first();
+      if (await step.isVisible()) {
+        await expect(step).toBeVisible();
+      }
+    }
   });
 
   test("billing page shows plan usage", async ({ page }) => {
-    await login(page);
     await page.goto("/billing");
     await expect(page.getByText("Your plan")).toBeVisible({ timeout: 15_000 });
     await expect(page.getByText("Team usage")).toBeVisible();

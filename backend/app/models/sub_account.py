@@ -59,6 +59,33 @@ class ClientHealthRow(MongoModel):
     mrr: float = 0
     health_score: int = Field(alias="healthScore")
     roas: float = 0
+    active_deals: int = Field(default=0, alias="activeDeals")
+    pipeline_value: float = Field(default=0, alias="pipelineValue")
+    overdue_invoices: int = Field(default=0, alias="overdueInvoices")
+    pending_approvals: int = Field(default=0, alias="pendingApprovals")
+    last_activity_at: str | None = Field(default=None, alias="lastActivityAt")
+    sub_account_id: str | None = Field(default=None, alias="subAccountId")
+    sub_account_name: str | None = Field(default=None, alias="subAccountName")
+
+
+class TeamFeedItem(MongoModel):
+    kind: str
+    at: str | None = None
+    title: str
+    meta: dict = Field(default_factory=dict)
+    client_id: str | None = Field(default=None, alias="clientId")
+    client_name: str | None = Field(default=None, alias="clientName")
+
+
+class FounderDashboardResponse(MongoModel):
+    client_count: int = Field(alias="clientCount")
+    total_active_deals: int = Field(alias="totalActiveDeals")
+    total_pipeline_value: float = Field(default=0, alias="totalPipelineValue")
+    total_overdue_invoices: int = Field(alias="totalOverdueInvoices")
+    total_pending_approvals: int = Field(alias="totalPendingApprovals")
+    avg_health_score: int = Field(alias="avgHealthScore")
+    clients: list[ClientHealthRow]
+    recent_activity: list[TeamFeedItem] = Field(default_factory=list, alias="recentActivity")
 
 
 class AgencyOverviewResponse(MongoModel):

@@ -87,6 +87,15 @@ class SourcesResponse(MongoModel):
     sources: list[SourceBreakdown]
 
 
+class CrmSummaryResponse(MongoModel):
+    client_id: str = Field(alias="clientId")
+    mql_count: int = Field(alias="mqlCount")
+    sql_count: int = Field(alias="sqlCount")
+    open_deals: int = Field(alias="openDeals")
+    pipeline_value: float = Field(alias="pipelineValue")
+    pending_approvals: int = Field(alias="pendingApprovals")
+
+
 class SyncResponse(MongoModel):
     integrations_synced: int = Field(alias="integrationsSynced")
     rows_upserted: int = Field(alias="rowsUpserted")

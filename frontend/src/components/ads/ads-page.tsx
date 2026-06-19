@@ -7,19 +7,25 @@ import { useClient } from "@/contexts/client-context";
 import { useAuth } from "@/contexts/auth-context";
 import { useToast, getErrorMessage } from "@/contexts/toast-context";
 import type {
+  AdAccount,
   AdCampaign,
   AdSet,
   AdsOptimizeResponse,
+  ContextUsedSummary,
   Insight,
   Paginated,
   PacingAlert,
 } from "@/lib/types";
 import { formatINR, formatNumber } from "@/lib/format";
+import { AnalyzePageShell } from "@/components/analyze/analyze-page-shell";
 import { Panel } from "@/components/ui/panel";
+import { ContextUsedExpander } from "@/components/ai/context-used-expander";
 import { Btn } from "@/components/ui/btn";
 import { Chip } from "@/components/ui/chip";
 import { EmptyState } from "@/components/ui/empty-state";
+import { QueryError } from "@/components/ui/query-error";
 import { PanelSkeleton } from "@/components/ui/skeleton";
+import { useConfirm } from "@/components/ui/modal";
 import { cn } from "@/lib/cn";
 
 const TABS = ["Campaigns", "Pacing", "Optimization"] as const;
@@ -47,57 +53,29 @@ function PacingBar({ pct, status }: { pct: number; status: string }) {
   );
 }
 
-function ConfirmDialog({
-  open,
-  title,
-  message,
-  onConfirm,
-  onCancel,
-  loading,
-}: {
-  open: boolean;
-  title: string;
-  message: string;
-  onConfirm: () => void;
-  onCancel: () => void;
-  loading?: boolean;
-}) {
-  if (!open) return null;
-  return (
-    <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/60 p-4">
-      <div className="glass-card max-w-md w-full p-5 space-y-4">
-        <h3 className="font-heading text-lg font-semibold">{title}</h3>
-        <p className="text-sm text-text-secondary">{message}</p>
-        <div className="flex gap-2 justify-end">
-          <Btn variant="ghost" onClick={onCancel}>
-            Cancel
-          </Btn>
-          <Btn onClick={onConfirm} disabled={loading}>
-            {loading ? "Applying…" : "Confirm change"}
-          </Btn>
-        </div>
-      </div>
-    </div>
-  );
-}
-
 export function AdsPage() {
   const { clientId } = useClient();
   const { user } = useAuth();
   const { toast } = useToast();
   const queryClient = useQueryClient();
+  const confirm = useConfirm();
   const isManager = user?.role === "founder" || user?.role === "manager";
 
   const [tab, setTab] = useState<(typeof TABS)[number]>("Campaigns");
   const [expandedCamp, setExpandedCamp] = useState<string | null>(null);
-  const [confirm, setConfirm] = useState<{
-    title: string;
-    message: string;
-    action: () => void;
-  } | null>(null);
   const [optimizeSummary, setOptimizeSummary] = useState("");
+  const [optimizeContextUsed, setOptimizeContextUsed] = useState<ContextUsedSummary | null>(null);
 
-  const { data: campaigns, isLoading: campLoading } = useQuery({
+  const { data: accounts } = useQuery({
+    queryKey: ["ad-accounts", clientId],
+    queryFn: async () => {
+      const { data } = await api.get<AdAccount[]>("/ads/accounts", { params: { clientId } });
+      return data;
+    },
+    enabled: !!clientId,
+  });
+
+  const { data: campaigns, isLoading: campLoading, isError: campError, refetch: refetchCampaigns } = useQuery({
     queryKey: ["ad-campaigns", clientId],
     queryFn: async () => {
       const { data } = await api.get<Paginated<AdCampaign>>("/ads/campaigns", {
@@ -119,7 +97,7 @@ export function AdsPage() {
     enabled: !!clientId && !!expandedCamp,
   });
 
-  const { data: pacingAlerts, isLoading: pacingLoading } = useQuery({
+  const { data: pacingAlerts, isLoading: pacingLoading, isError: pacingError, refetch: refetchPacing } = useQuery({
     queryKey: ["ads-pacing", clientId],
     queryFn: async () => {
       const { data } = await api.get<PacingAlert[]>("/ads/pacing", { params: { clientId } });
@@ -175,6 +153,7 @@ export function AdsPage() {
     },
     onSuccess: (data) => {
       setOptimizeSummary(data.summary);
+      setOptimizeContextUsed(data.contextUsed ?? null);
       toast(`Created ${data.insightIds.length} optimization proposals`, "success");
       queryClient.invalidateQueries({ queryKey: ["ads-optimization-queue", clientId] });
       setTab("Optimization");
@@ -227,60 +206,91 @@ export function AdsPage() {
     onError: (e) => toast(getErrorMessage(e), "error"),
   });
 
-  if (!clientId) {
-    return <EmptyState title="Select a client" description="Choose a client to manage ads." />;
-  }
+  const handlePause = async (camp: AdCampaign) => {
+    const ok = await confirm({
+      title: "Pause campaign?",
+      message: `This will pause "${camp.name}" on ${camp.provider}. Live spend will stop.`,
+      confirmLabel: "Pause",
+    });
+    if (ok) pauseCampaign.mutate(camp._id);
+  };
+
+  const handleExecute = async (id: string) => {
+    const ok = await confirm({
+      title: "Apply optimization?",
+      message:
+        "This will push the approved change to Meta/Google. This cannot be undone automatically.",
+      confirmLabel: "Apply",
+    });
+    if (ok) executeInsight.mutate(id);
+  };
 
   return (
-    <div className="space-y-6">
-      <ConfirmDialog
-        open={!!confirm}
-        title={confirm?.title ?? ""}
-        message={confirm?.message ?? ""}
-        onConfirm={() => {
-          confirm?.action();
-          setConfirm(null);
-        }}
-        onCancel={() => setConfirm(null)}
-        loading={pauseCampaign.isPending || executeInsight.isPending}
-      />
-
-      <div className="flex flex-wrap items-center gap-2">
-        {TABS.map((t) => (
-          <button
-            key={t}
-            type="button"
-            onClick={() => setTab(t)}
-            className={cn(
-              "rounded-card px-4 py-2 text-sm font-medium transition-colors",
-              tab === t
-                ? "bg-accent-royal/20 text-accent-cyan border border-accent-royal/30"
-                : "text-text-secondary hover:text-text-primary border border-transparent"
-            )}
+    <AnalyzePageShell
+      testId="ads-page"
+      title="Ads"
+      subtitle="Ad accounts, campaigns, pacing insights, and AI optimization"
+      action={
+        <div className="flex gap-2">
+          <Btn
+            variant="ghost"
+            data-testid="ads-sync-btn"
+            onClick={() => syncAds.mutate()}
+            disabled={syncAds.isPending}
           >
-            {t}
-          </button>
-        ))}
-        <div className="ml-auto flex gap-2">
-          <Btn variant="ghost" onClick={() => syncAds.mutate()} disabled={syncAds.isPending}>
             {syncAds.isPending ? "Syncing…" : "Sync from Meta/Google"}
           </Btn>
-          <Btn onClick={() => optimize.mutate()} disabled={optimize.isPending}>
+          <Btn data-testid="ads-ai-optimize-btn" onClick={() => optimize.mutate()} disabled={optimize.isPending}>
             {optimize.isPending ? "Analyzing…" : "AI Optimize"}
           </Btn>
         </div>
-      </div>
+      }
+      toolbar={
+        <div className="inline-flex rounded-full border border-border-hairline bg-navy-deep/60 p-0.5">
+          {TABS.map((t) => (
+            <button
+              key={t}
+              type="button"
+              data-testid={`ads-tab-${t.toLowerCase()}`}
+              onClick={() => setTab(t)}
+              className={cn(
+                "interactive rounded-full px-3 py-1.5 type-caption",
+                tab === t ? "bg-accent-royal/20 text-text-primary" : "text-text-muted"
+              )}
+            >
+              {t}
+            </button>
+          ))}
+        </div>
+      }
+    >
+      {!!accounts?.length && (
+        <div className="flex flex-wrap gap-2">
+          {accounts.map((a) => (
+            <div
+              key={a._id}
+              className="rounded-card border border-border-hairline bg-navy-deep/40 px-3 py-2 type-caption"
+            >
+              <span className="font-medium text-text-primary">{a.name}</span>
+              <span className="text-text-muted ml-2 capitalize">{a.provider}</span>
+            </div>
+          ))}
+        </div>
+      )}
 
       {optimizeSummary && tab !== "Optimization" && (
-        <p className="text-sm text-text-secondary border-l-2 border-accent-cyan pl-3">
-          {optimizeSummary}
-        </p>
+        <div className="border-l-2 border-accent-cyan pl-3">
+          <p className="text-sm text-text-secondary">{optimizeSummary}</p>
+          <ContextUsedExpander contextUsed={optimizeContextUsed} />
+        </div>
       )}
 
       {tab === "Campaigns" && (
         <Panel title="Platform campaigns">
           {campLoading ? (
             <PanelSkeleton />
+          ) : campError ? (
+            <QueryError onRetry={() => refetchCampaigns()} />
           ) : !campaigns?.length ? (
             <EmptyState
               title="No ad campaigns"
@@ -370,17 +380,7 @@ export function AdsPage() {
                           </div>
                         ))}
                         {isManager && camp.status === "active" && (
-                          <Btn
-                            variant="ghost"
-                            className="mt-2"
-                            onClick={() =>
-                              setConfirm({
-                                title: "Pause campaign?",
-                                message: `This will pause "${camp.name}" on ${camp.provider}. Live spend will stop.`,
-                                action: () => pauseCampaign.mutate(camp._id),
-                              })
-                            }
-                          >
+                          <Btn variant="ghost" className="mt-2" onClick={() => handlePause(camp)}>
                             Pause campaign
                           </Btn>
                         )}
@@ -398,6 +398,8 @@ export function AdsPage() {
         <Panel title="Budget pacing alerts">
           {pacingLoading ? (
             <PanelSkeleton />
+          ) : pacingError ? (
+            <QueryError onRetry={() => refetchPacing()} />
           ) : !pacingAlerts?.length ? (
             <EmptyState title="On track" description="No overspend or underspend alerts." />
           ) : (
@@ -437,9 +439,10 @@ export function AdsPage() {
             Proposals require manager approval before any live changes are applied.
           </p>
           {optimizeSummary && (
-            <p className="text-sm text-text-secondary mb-4 border-l-2 border-accent-cyan pl-3">
-              {optimizeSummary}
-            </p>
+            <div className="mb-4 border-l-2 border-accent-cyan pl-3">
+              <p className="text-sm text-text-secondary">{optimizeSummary}</p>
+              <ContextUsedExpander contextUsed={optimizeContextUsed} />
+            </div>
           )}
           {queueLoading ? (
             <PanelSkeleton />
@@ -490,22 +493,12 @@ export function AdsPage() {
           {isManager && (
             <div className="mt-6 border-t border-border-hairline pt-4">
               <p className="text-sm font-medium mb-2">Approved — ready to execute</p>
-              <ApprovedExecuteList
-                clientId={clientId}
-                onExecute={(id) =>
-                  setConfirm({
-                    title: "Apply optimization?",
-                    message:
-                      "This will push the approved change to Meta/Google. This cannot be undone automatically.",
-                    action: () => executeInsight.mutate(id),
-                  })
-                }
-              />
+              <ApprovedExecuteList clientId={clientId!} onExecute={handleExecute} />
             </div>
           )}
         </Panel>
       )}
-    </div>
+    </AnalyzePageShell>
   );
 }
 

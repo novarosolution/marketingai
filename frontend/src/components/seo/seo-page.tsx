@@ -1,11 +1,12 @@
 "use client";
 
-import { useMemo, useState } from "react";
+import { useState } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { api } from "@/lib/api";
 import { useClient } from "@/contexts/client-context";
 import { useToast, getErrorMessage } from "@/contexts/toast-context";
 import type {
+  ContextUsedSummary,
   GbpPostWriteResponse,
   GbpProfile,
   Paginated,
@@ -15,52 +16,32 @@ import type {
   SuggestKeywordsResponse,
 } from "@/lib/types";
 import { Panel } from "@/components/ui/panel";
+import { ContextUsedExpander } from "@/components/ai/context-used-expander";
 import { Btn } from "@/components/ui/btn";
 import { EmptyState } from "@/components/ui/empty-state";
+import { QueryError } from "@/components/ui/query-error";
+import { Table } from "@/components/ui/table";
 import { PanelSkeleton } from "@/components/ui/skeleton";
 import { Badge } from "@/components/ui/badge";
-import { CHART_HEX } from "@/components/charts/chart-theme";
+import { AnalyzePageShell } from "@/components/analyze/analyze-page-shell";
+import { useConfirm } from "@/components/ui/modal";
+import { CHART_COLORS } from "@/components/charts/chart-theme";
+import { ChartWrapper, LazyLineChart } from "@/components/ui/chart-wrapper";
 import { cn } from "@/lib/cn";
 
 const TABS = ["Rank Tracker", "Audit", "GBP Manager"] as const;
 
 function RankSparkline({ history }: { history: RankHistoryPoint[] }) {
-  const points = useMemo(() => {
-    if (!history.length) return "";
-    const ranks = history.map((h) => h.rank);
-    const min = Math.min(...ranks) - 1;
-    const max = Math.max(...ranks) + 1;
-    const w = 72;
-    const h = 24;
-    const span = max - min || 1;
-    return history
-      .map((pt, i) => {
-        const x = (i / Math.max(history.length - 1, 1)) * w;
-        const y = ((pt.rank - min) / span) * h;
-        return `${x},${y}`;
-      })
-      .join(" ");
-  }, [history]);
-
-  const trend = history.length >= 2 ? history[0].rank - history[history.length - 1].rank : 0;
-  const stroke =
-    trend > 0 ? CHART_HEX.green : trend < 0 ? CHART_HEX.red : CHART_HEX.axis;
-
   if (!history.length) {
     return <span className="text-text-muted text-xs">—</span>;
   }
-
+  const series = history.map((h) => ({ date: h.date, value: h.rank }));
   return (
-    <svg width={72} height={24} className="overflow-visible">
-      <polyline
-        fill="none"
-        stroke={stroke}
-        strokeWidth={1.5}
-        strokeLinejoin="round"
-        strokeLinecap="round"
-        points={points}
-      />
-    </svg>
+    <LazyLineChart
+      series={[{ key: "rank", name: "Rank", color: CHART_COLORS.cyan, data: series }]}
+      height={48}
+      valueFormatter={(v) => `#${Math.round(v)}`}
+    />
   );
 }
 
@@ -95,6 +76,7 @@ export function SeoPage() {
   const { clientId } = useClient();
   const { toast } = useToast();
   const queryClient = useQueryClient();
+  const confirm = useConfirm();
 
   const [tab, setTab] = useState<(typeof TABS)[number]>("Rank Tracker");
   const [newKeyword, setNewKeyword] = useState("");
@@ -106,8 +88,11 @@ export function SeoPage() {
   const [gbpOffer, setGbpOffer] = useState("");
   const [postSummary, setPostSummary] = useState("");
   const [postCta, setPostCta] = useState("LEARN_MORE");
+  const [aiContextUsed, setAiContextUsed] = useState<ContextUsedSummary | null>(null);
 
-  const { data: keywords, isLoading: kwLoading } = useQuery({
+  const [expandedKw, setExpandedKw] = useState<string | null>(null);
+
+  const keywordsQ = useQuery({
     queryKey: ["seo-keywords", clientId],
     queryFn: async () => {
       const { data } = await api.get<Paginated<SeoKeyword>>("/seo/keywords", {
@@ -117,6 +102,18 @@ export function SeoPage() {
     },
     enabled: !!clientId && tab === "Rank Tracker",
   });
+
+  const keywords = keywordsQ.data;
+  const kwLoading = keywordsQ.isLoading;
+
+  const handleDeleteKeyword = async (id: string, keyword: string) => {
+    const ok = await confirm({
+      title: "Remove keyword?",
+      message: `"${keyword}" will stop being tracked.`,
+      confirmLabel: "Remove",
+    });
+    if (ok) deleteKeyword.mutate(id);
+  };
 
   const { data: gbpProfile, isLoading: gbpLoading } = useQuery({
     queryKey: ["gbp-profile", clientId],
@@ -215,6 +212,7 @@ export function SeoPage() {
     },
     onSuccess: (data) => {
       setSuggested(data.keywords);
+      setAiContextUsed(data.contextUsed ?? null);
       toast(`Suggested ${data.keywords.length} keywords`, "success");
     },
     onError: (e) => toast(getErrorMessage(e), "error"),
@@ -232,6 +230,7 @@ export function SeoPage() {
     onSuccess: (data) => {
       setPostSummary(data.summary);
       setPostCta(data.callToAction || "LEARN_MORE");
+      setAiContextUsed(data.contextUsed ?? null);
       toast("GBP post draft ready", "success");
     },
     onError: (e) => toast(getErrorMessage(e), "error"),
@@ -247,29 +246,30 @@ export function SeoPage() {
     }
   };
 
-  if (!clientId) {
-    return <EmptyState title="Select a client" description="Choose a client to manage SEO." />;
-  }
-
   return (
-    <div className="space-y-6">
-      <div className="flex flex-wrap gap-2">
-        {TABS.map((t) => (
-          <button
-            key={t}
-            type="button"
-            onClick={() => setTab(t)}
-            className={cn(
-              "rounded-card px-4 py-2 text-sm font-medium transition-colors",
-              tab === t
-                ? "bg-accent-royal/20 text-accent-cyan border border-accent-royal/30"
-                : "text-text-secondary hover:text-text-primary border border-transparent"
-            )}
-          >
-            {t}
-          </button>
-        ))}
-      </div>
+    <AnalyzePageShell
+      testId="seo-page"
+      title="SEO"
+      subtitle="Keyword tracker, site audit, and Google Business Profile"
+      toolbar={
+        <div className="inline-flex rounded-full border border-border-hairline bg-navy-deep/60 p-0.5">
+          {TABS.map((t) => (
+            <button
+              key={t}
+              type="button"
+              data-testid={`seo-tab-${t.toLowerCase().replace(/\s+/g, "-")}`}
+              onClick={() => setTab(t)}
+              className={cn(
+                "interactive rounded-full px-3 py-1.5 type-caption",
+                tab === t ? "bg-accent-royal/20 text-text-primary" : "text-text-muted"
+              )}
+            >
+              {t}
+            </button>
+          ))}
+        </div>
+      }
+    >
 
       {tab === "Rank Tracker" && (
         <div className="space-y-4">
@@ -336,53 +336,73 @@ export function SeoPage() {
                   ))}
                 </ul>
               )}
+              <ContextUsedExpander contextUsed={aiContextUsed} />
             </div>
 
             {kwLoading ? (
               <PanelSkeleton />
+            ) : keywordsQ.isError ? (
+              <QueryError onRetry={() => keywordsQ.refetch()} />
             ) : !keywords?.length ? (
               <EmptyState title="No keywords" description="Add keywords to start rank tracking." />
             ) : (
-              <div className="overflow-x-auto">
-                <table className="w-full text-sm">
-                  <thead>
-                    <tr className="border-b border-border-hairline text-left text-text-muted">
-                      <th className="pb-2 pr-4 font-medium">Keyword</th>
-                      <th className="pb-2 pr-4 font-medium">Rank</th>
-                      <th className="pb-2 pr-4 font-medium">Change</th>
-                      <th className="pb-2 pr-4 font-medium">Volume</th>
-                      <th className="pb-2 pr-4 font-medium">Trend</th>
-                      <th className="pb-2 font-medium" />
-                    </tr>
-                  </thead>
-                  <tbody>
-                    {keywords.map((kw) => (
-                      <tr key={kw._id} className="border-b border-border-hairline/50">
-                        <td className="py-3 pr-4 font-medium text-text-primary">{kw.keyword}</td>
-                        <td className="py-3 pr-4">#{kw.rank}</td>
-                        <td className="py-3 pr-4">
-                          <ChangeBadge change={kw.change} />
-                        </td>
-                        <td className="py-3 pr-4 text-text-secondary">
-                          {kw.volume.toLocaleString()}
-                        </td>
-                        <td className="py-3 pr-4">
+              <>
+                <Table
+                  data={keywords}
+                  keyFn={(kw) => kw._id}
+                  stickyHeader
+                  columns={[
+                    { key: "keyword", header: "Keyword", render: (kw) => kw.keyword },
+                    { key: "rank", header: "Rank", render: (kw) => `#${kw.rank}` },
+                    { key: "change", header: "Change", render: (kw) => <ChangeBadge change={kw.change} /> },
+                    { key: "volume", header: "Volume", render: (kw) => kw.volume.toLocaleString() },
+                    {
+                      key: "trend",
+                      header: "Trend",
+                      render: (kw) => (
+                        <button type="button" onClick={() => setExpandedKw(expandedKw === kw._id ? null : kw._id)}>
                           <RankSparkline history={kw.history || []} />
-                        </td>
-                        <td className="py-3 text-right">
-                          <button
-                            type="button"
-                            onClick={() => deleteKeyword.mutate(kw._id)}
-                            className="text-xs text-text-muted hover:text-status-red"
-                          >
-                            Remove
-                          </button>
-                        </td>
-                      </tr>
-                    ))}
-                  </tbody>
-                </table>
-              </div>
+                        </button>
+                      ),
+                    },
+                    {
+                      key: "actions",
+                      header: "",
+                      render: (kw) => (
+                        <button
+                          type="button"
+                          onClick={() => handleDeleteKeyword(kw._id, kw.keyword)}
+                          className="text-xs text-text-muted hover:text-status-red"
+                        >
+                          Remove
+                        </button>
+                      ),
+                    },
+                  ]}
+                />
+                {expandedKw && keywords.find((k) => k._id === expandedKw) && (
+                  <ChartWrapper
+                    title="Rank history"
+                    subtitle={keywords.find((k) => k._id === expandedKw)!.keyword}
+                    className="mt-4"
+                  >
+                    <LazyLineChart
+                      series={[
+                        {
+                          key: "rank",
+                          name: "Rank",
+                          color: CHART_COLORS.cyan,
+                          data: (keywords.find((k) => k._id === expandedKw)!.history || []).map((h) => ({
+                            date: h.date,
+                            value: h.rank,
+                          })),
+                        },
+                      ]}
+                      valueFormatter={(v) => `#${Math.round(v)}`}
+                    />
+                  </ChartWrapper>
+                )}
+              </>
             )}
           </Panel>
         </div>
@@ -538,6 +558,7 @@ export function SeoPage() {
               >
                 {writeGbpPost.isPending ? "Writing…" : "Write with AI"}
               </Btn>
+              <ContextUsedExpander contextUsed={aiContextUsed} />
             </div>
             <textarea
               value={postSummary}
@@ -613,6 +634,6 @@ export function SeoPage() {
           </Panel>
         </div>
       )}
-    </div>
+    </AnalyzePageShell>
   );
 }

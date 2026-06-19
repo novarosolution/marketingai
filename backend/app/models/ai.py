@@ -11,6 +11,23 @@ ContentPlatform = Literal["ig", "fb", "wa", "google"]
 InsightType = Literal["good", "warn", "act"]
 
 
+class ContextUsedSummary(MongoModel):
+    """Structured client facts injected into AI system prompt — shown in UI."""
+
+    client_id: str | None = Field(default=None, alias="clientId")
+    brand_name: str = Field(default="", alias="brandName")
+    one_liner: str = Field(default="", alias="oneLiner")
+    tone: str = ""
+    do_say: list[str] = Field(default_factory=list, alias="doSay")
+    dont_say: list[str] = Field(default_factory=list, alias="dontSay")
+    offerings: list[str] = Field(default_factory=list)
+    usps: list[str] = Field(default_factory=list)
+    personas: list[str] = Field(default_factory=list)
+    goals: list[str] = Field(default_factory=list)
+    priority_channels: list[str] = Field(default_factory=list, alias="priorityChannels")
+    asset_descriptions: list[str] = Field(default_factory=list, alias="assetDescriptions")
+
+
 # --- Chat ---
 
 
@@ -25,6 +42,7 @@ class ChatResponse(MongoModel):
     conversation_id: str = Field(alias="conversationId")
     reply: str
     messages: list[Message]
+    context_used: ContextUsedSummary | None = Field(default=None, alias="contextUsed")
 
 
 # --- Strategy ---
@@ -147,6 +165,7 @@ class ContactSummarizeResponse(MongoModel):
     contact_id: str = Field(alias="contactId")
     summary: str
     next_step: str = Field(alias="nextStep")
+    context_used: ContextUsedSummary | None = Field(default=None, alias="contextUsed")
 
 
 # --- CRM deals at risk ---
@@ -169,6 +188,7 @@ class DealsAtRiskResponse(MongoModel):
     summary: str
     at_risk_deals: list[AtRiskDeal] = Field(alias="atRiskDeals")
     actions: list[str] = Field(default_factory=list)
+    context_used: ContextUsedSummary | None = Field(default=None, alias="contextUsed")
 
 
 # --- Forms / landing page copy ---
@@ -188,6 +208,7 @@ class FormCopyResponse(MongoModel):
     field_placeholders: dict[str, str] = Field(default_factory=dict, alias="fieldPlaceholders")
     submit_button: str = Field(default="Submit", alias="submitButton")
     consent_text: str = Field(default="", alias="consentText")
+    context_used: ContextUsedSummary | None = Field(default=None, alias="contextUsed")
 
 
 class LandingPageCopyRequest(MongoModel):
@@ -200,6 +221,7 @@ class LandingPageCopyRequest(MongoModel):
 
 class LandingPageCopyResponse(MongoModel):
     blocks: list[dict[str, object]] = Field(default_factory=list)
+    context_used: ContextUsedSummary | None = Field(default=None, alias="contextUsed")
 
 
 # --- Funnel design ---
@@ -237,6 +259,7 @@ class EmailWriteResponse(MongoModel):
     subject: str
     blocks: list[dict[str, object]] = Field(default_factory=list)
     html: str = ""
+    context_used: ContextUsedSummary | None = Field(default=None, alias="contextUsed")
 
 
 class SubjectLinesRequest(MongoModel):
@@ -247,6 +270,7 @@ class SubjectLinesRequest(MongoModel):
 
 class SubjectLinesResponse(MongoModel):
     variants: list[str] = Field(default_factory=list)
+    context_used: ContextUsedSummary | None = Field(default=None, alias="contextUsed")
 
 
 # --- Messaging AI ---
@@ -311,6 +335,7 @@ class SocialWeekPostItem(MongoModel):
 class SocialWeekPostsResponse(MongoModel):
     posts: list[SocialWeekPostItem]
     saved_count: int = Field(default=0, alias="savedCount")
+    context_used: ContextUsedSummary | None = Field(default=None, alias="contextUsed")
 
 
 class SocialReplyCommentRequest(MongoModel):
@@ -323,6 +348,7 @@ class SocialReplyCommentRequest(MongoModel):
 
 class SocialReplyCommentResponse(MongoModel):
     reply: str
+    context_used: ContextUsedSummary | None = Field(default=None, alias="contextUsed")
 
 
 # --- Content studio AI ---
@@ -342,6 +368,27 @@ class StudioGenerateResponse(MongoModel):
     kind: str
     output: str
     variants: list[str] = Field(default_factory=list)
+    context_used: ContextUsedSummary | None = Field(default=None, alias="contextUsed")
+
+
+class StudioImageGenerateRequest(MongoModel):
+    client_id: str = Field(alias="clientId")
+    brief: str = ""
+    width: int = 1024
+    height: int = 1024
+
+
+class StudioImageGenerateResponse(MongoModel):
+    asset_id: str = Field(alias="assetId")
+    url: str
+    thumbnail_url: str = Field(default="", alias="thumbnailUrl")
+    caption: str = ""
+    alt_text: str = Field(default="", alias="altText")
+    image_prompt: str = Field(default="", alias="imagePrompt")
+    image_provider: str = Field(default="", alias="imageProvider")
+    provider_attempts: list[dict[str, object]] = Field(default_factory=list, alias="providerAttempts")
+    trace: dict = Field(default_factory=dict)
+    context_used: ContextUsedSummary | None = Field(default=None, alias="contextUsed")
 
 
 # --- SEO AI ---
@@ -355,6 +402,7 @@ class SuggestKeywordsRequest(MongoModel):
 
 class SuggestKeywordsResponse(MongoModel):
     keywords: list[dict[str, object]]
+    context_used: ContextUsedSummary | None = Field(default=None, alias="contextUsed")
 
 
 class GbpPostWriteRequest(MongoModel):
@@ -368,6 +416,7 @@ class GbpPostWriteResponse(MongoModel):
     summary: str
     call_to_action: str = Field(default="LEARN_MORE", alias="callToAction")
     variants: list[str] = Field(default_factory=list)
+    context_used: ContextUsedSummary | None = Field(default=None, alias="contextUsed")
 
 
 # --- Ads AI ---
@@ -390,6 +439,7 @@ class AdsOptimizeResponse(MongoModel):
     summary: str
     proposals: list[AdsOptimizeProposal]
     insight_ids: list[str] = Field(default_factory=list, alias="insightIds")
+    context_used: ContextUsedSummary | None = Field(default=None, alias="contextUsed")
 
 
 class MonthlySummaryRequest(MongoModel):
@@ -410,3 +460,114 @@ class ReviewReplyDraftRequest(MongoModel):
 
 class ReviewReplyDraftResponse(MongoModel):
     reply: str
+
+
+# --- Translation ---
+
+
+class TranslateRequest(MongoModel):
+    client_id: str | None = Field(default=None, alias="clientId")
+    text: str
+    source_lang: str = Field(default="en", alias="sourceLang")
+    target_lang: str = Field(default="hi", alias="targetLang")
+    claude_check: bool = Field(default=False, alias="claudeCheck")
+
+
+class TranslateResponse(MongoModel):
+    translated: str
+    source_lang: str = Field(alias="sourceLang")
+    target_lang: str = Field(alias="targetLang")
+    trace: dict = Field(default_factory=dict)
+
+
+# --- Transcribe ---
+
+
+class TranscribeResponse(MongoModel):
+    text: str
+    language: str = "en"
+    provider: str = ""
+    summary: str = ""
+    activity: dict = Field(default_factory=dict)
+    trace: dict = Field(default_factory=dict)
+
+
+# --- Smart search / ask-your-data ---
+
+
+class DataQueryRequest(MongoModel):
+    client_id: str = Field(alias="clientId")
+    question: str
+
+
+class DataQueryResponse(MongoModel):
+    answer: str
+    trace: dict = Field(default_factory=dict)
+    context_used: ContextUsedSummary | None = Field(default=None, alias="contextUsed")
+
+
+# --- Utility AI (free-only helpers) ---
+
+
+class AltTextRequest(MongoModel):
+    client_id: str = Field(alias="clientId")
+    description: str = ""
+    asset_id: str | None = Field(default=None, alias="assetId")
+
+
+class AltTextResponse(MongoModel):
+    alt_text: str = Field(alias="altText")
+    tags: list[str] = Field(default_factory=list)
+
+
+class TagSuggestRequest(MongoModel):
+    client_id: str = Field(alias="clientId")
+    content: str = ""
+    context: str = ""
+
+
+class TagSuggestResponse(MongoModel):
+    tags: list[str] = Field(default_factory=list)
+
+
+class SentimentRequest(MongoModel):
+    client_id: str = Field(alias="clientId")
+    text: str
+
+
+class SentimentResponse(MongoModel):
+    sentiment: str
+    score: float = 0.0
+    summary: str = ""
+
+
+class IntentRequest(MongoModel):
+    client_id: str = Field(alias="clientId")
+    text: str
+    channel: str = "whatsapp"
+
+
+class IntentResponse(MongoModel):
+    intent: str
+    confidence: float = 0.0
+    suggested_action: str = Field(default="", alias="suggestedAction")
+
+
+class ExtractRequest(MongoModel):
+    client_id: str = Field(alias="clientId")
+    text: str
+    schema_hint: str = Field(default="", alias="schemaHint")
+
+
+class ExtractResponse(MongoModel):
+    fields: dict[str, object] = Field(default_factory=dict)
+
+
+class LeadScoreRationaleRequest(MongoModel):
+    client_id: str = Field(alias="clientId")
+    contact_id: str = Field(alias="contactId")
+
+
+class LeadScoreRationaleResponse(MongoModel):
+    rationale: str
+    factors: list[str] = Field(default_factory=list)

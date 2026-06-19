@@ -15,10 +15,113 @@ export interface Client {
   type: "service" | "product";
   status: "active" | "onboarding" | "paused";
   brandNotes?: string;
+  brandProfile?: BrandProfile;
   subAccountId?: string;
   teamId?: string;
   clonedFromId?: string;
   contact?: { email: string; phone: string; whatsapp: string };
+}
+
+export interface Offering {
+  name: string;
+  description?: string;
+  priceMin?: number | null;
+  priceMax?: number | null;
+  currency?: string;
+}
+
+export interface Persona {
+  name?: string;
+  ageMin?: number | null;
+  ageMax?: number | null;
+  location?: string;
+  income?: string;
+  painPoints?: string[];
+  description?: string;
+}
+
+export interface BrandVoiceProfile {
+  tone?: string;
+  doSay?: string[];
+  dontSay?: string[];
+}
+
+export interface MarketingGoals {
+  goals?: string[];
+  monthlyBudgetInr?: number | null;
+  priorityChannels?: string[];
+}
+
+export interface BrandProfile {
+  legalName?: string;
+  brandName?: string;
+  city?: string;
+  website?: string;
+  languages?: string[];
+  oneLiner?: string;
+  description?: string;
+  mission?: string;
+  brandStory?: string;
+  foundingYear?: number | null;
+  teamSize?: string;
+  offerings?: Offering[];
+  personas?: Persona[];
+  usps?: string[];
+  competitors?: string[];
+  differentiator?: string;
+  voice?: BrandVoiceProfile;
+  goals?: MarketingGoals;
+  primaryLogoAssetId?: string | null;
+  featuredAssetIds?: string[];
+}
+
+export type SetupWizardStep =
+  | "basics"
+  | "about"
+  | "offerings"
+  | "audience"
+  | "voice"
+  | "visuals"
+  | "goals"
+  | "connect"
+  | "portal"
+  | "review";
+
+export interface SetupWizardMeta {
+  currentStep: SetupWizardStep;
+  completedSteps: SetupWizardStep[];
+  mode: "new" | "rerun";
+  connectSkipped: boolean;
+  portalSkipped: boolean;
+  startedAt: string;
+  lastSavedAt?: string | null;
+  completedAt?: string | null;
+}
+
+export interface SetupWizardBasics {
+  name: string;
+  industry: string;
+  type: "service" | "product";
+  contact: { email: string; phone: string; whatsapp: string };
+  brandName: string;
+  city: string;
+  website: string;
+  languages: string[];
+}
+
+export interface SetupWizardRead {
+  clientId: string;
+  setupWizard: SetupWizardMeta;
+  basics?: SetupWizardBasics | null;
+  brandProfile: BrandProfile;
+  brandNotes: string;
+}
+
+export interface SetupWizardInProgressItem {
+  clientId: string;
+  name: string;
+  currentStep: SetupWizardStep;
+  lastSavedAt?: string | null;
 }
 
 export interface SubAccountBranding {
@@ -63,6 +166,76 @@ export interface ClientHealthRow {
   mrr: number;
   healthScore: number;
   roas: number;
+  activeDeals?: number;
+  overdueInvoices?: number;
+  pendingApprovals?: number;
+  lastActivityAt?: string | null;
+  subAccountId?: string;
+  subAccountName?: string;
+}
+
+export interface FounderDashboard {
+  clientCount: number;
+  totalActiveDeals: number;
+  totalOverdueInvoices: number;
+  totalPendingApprovals: number;
+  avgHealthScore: number;
+  clients: ClientHealthRow[];
+}
+
+export type ReadinessStatus = "done" | "missing" | "partial";
+
+export interface ReadinessItem {
+  id: string;
+  label: string;
+  status: ReadinessStatus;
+  detail: string;
+  liveMock?: string | null;
+  fixHref?: string | null;
+  fixLabel?: string | null;
+  dashboardUrl?: string | null;
+}
+
+export interface ReadinessSection {
+  id: string;
+  title: string;
+  items: ReadinessItem[];
+  scorePct: number;
+}
+
+export interface WebhookReadinessItem {
+  id: string;
+  provider: string;
+  label: string;
+  method: string;
+  url: string;
+  verification: string;
+  lastReceivedAt: string | null;
+  status: ReadinessStatus;
+}
+
+export interface ClientReadinessItem {
+  clientId: string;
+  name: string;
+  completenessPct: number;
+  status: ReadinessStatus;
+  breakdown: Record<string, ReadinessStatus>;
+  fixHref: string;
+  currentStep?: string | null;
+}
+
+export interface ReadinessChecklist {
+  generatedAt: string;
+  env: string;
+  readyPct: number;
+  coreConfig: ReadinessSection;
+  aiProviders: ReadinessSection;
+  marketingProviders: ReadinessSection;
+  webhooks: WebhookReadinessItem[];
+  clients: ClientReadinessItem[];
+  production: ReadinessSection;
+  testsPassing?: boolean | null;
+  testsMessage?: string | null;
 }
 
 export interface AgencyOverview {
@@ -175,6 +348,21 @@ export interface BriefingPlanB {
   expectedImpact: string;
 }
 
+export interface ContextUsedSummary {
+  clientId?: string | null;
+  brandName?: string;
+  oneLiner?: string;
+  tone?: string;
+  doSay?: string[];
+  dontSay?: string[];
+  offerings?: string[];
+  usps?: string[];
+  personas?: string[];
+  goals?: string[];
+  priorityChannels?: string[];
+  assetDescriptions?: string[];
+}
+
 export interface BriefingRead {
   _id: string;
   clientId: string;
@@ -184,6 +372,7 @@ export interface BriefingRead {
   planB?: BriefingPlanB;
   insightIds: string[];
   proposalIds: string[];
+  contextUsed?: ContextUsedSummary | null;
   createdAt: string;
 }
 
@@ -225,6 +414,7 @@ export interface ChatMessage {
   role: "user" | "assistant" | "system";
   content: string;
   ts?: string;
+  contextUsed?: ContextUsedSummary | null;
 }
 
 export interface Conversation {
@@ -452,6 +642,7 @@ export interface ContactSummarizeResponse {
   contactId: string;
   summary: string;
   nextStep: string;
+  contextUsed?: ContextUsedSummary | null;
 }
 
 export interface Pipeline {
@@ -459,10 +650,28 @@ export interface Pipeline {
   clientId: string;
   name: string;
   stages: string[];
+  rottingDays?: number;
+  stageAutomations?: StageAutomation[];
   createdAt: string;
 }
 
+export interface StageAutomation {
+  stage: string;
+  action: "create_task" | "log_activity";
+  config: Record<string, string | number>;
+}
+
 export type DealStatus = "open" | "won" | "lost";
+
+export const LOST_REASONS = [
+  { value: "price", label: "Price / budget" },
+  { value: "competitor", label: "Chose competitor" },
+  { value: "timing", label: "Bad timing" },
+  { value: "no_budget", label: "No budget" },
+  { value: "no_response", label: "No response" },
+  { value: "scope_mismatch", label: "Scope mismatch" },
+  { value: "other", label: "Other" },
+] as const;
 
 export interface Deal {
   _id: string;
@@ -478,6 +687,11 @@ export interface Deal {
   expectedClose?: string | null;
   status: DealStatus;
   ownerId?: string | null;
+  lostReason?: string | null;
+  invoiceId?: string | null;
+  stageChangedAt?: string | null;
+  daysStale?: number;
+  isRotting?: boolean;
   createdAt: string;
 }
 
@@ -486,10 +700,28 @@ export interface DealStats {
   pipelineId?: string | null;
   pipelineValue: number;
   forecast: number;
+  weightedForecast: number;
   winRate: number;
   openCount: number;
   wonCount: number;
   lostCount: number;
+  rottingCount: number;
+}
+
+export interface RottingDeal {
+  dealId: string;
+  title: string;
+  stage: string;
+  value: number;
+  daysStale: number;
+  reason: "stage_stale" | "overdue_close";
+}
+
+export interface DealInvoiceHandoff {
+  invoiceId: string;
+  invoiceNumber: string;
+  amount: number;
+  dealId: string;
 }
 
 export interface AtRiskDeal {
@@ -504,6 +736,7 @@ export interface DealsAtRiskResponse {
   summary: string;
   atRiskDeals: AtRiskDeal[];
   actions: string[];
+  contextUsed?: ContextUsedSummary | null;
 }
 
 export type FormFieldType =
@@ -580,10 +813,12 @@ export interface FormCopyResponse {
   fieldPlaceholders: Record<string, string>;
   submitButton: string;
   consentText: string;
+  contextUsed?: ContextUsedSummary | null;
 }
 
 export interface LandingPageCopyResponse {
   blocks: { type: BlockType; props: Record<string, string> }[];
+  contextUsed?: ContextUsedSummary | null;
 }
 
 export interface FormSubmitResponse {
@@ -699,10 +934,12 @@ export interface EmailWriteResponse {
   subject: string;
   blocks: EmailBlock[];
   html: string;
+  contextUsed?: ContextUsedSummary | null;
 }
 
 export interface SubjectLinesResponse {
   variants: string[];
+  contextUsed?: ContextUsedSummary | null;
 }
 
 export interface EmailCampaignSendResult {
@@ -877,10 +1114,12 @@ export interface SocialInteraction {
 export interface SocialWeekPostsResponse {
   posts: { day: string; platform: string; content: string; scheduledAt?: string }[];
   savedCount: number;
+  contextUsed?: ContextUsedSummary | null;
 }
 
 export interface SocialReplyCommentResponse {
   reply: string;
+  contextUsed?: ContextUsedSummary | null;
 }
 
 export type AssetType = "image" | "video" | "doc";
@@ -890,11 +1129,14 @@ export interface Asset {
   clientId: string;
   type: AssetType;
   url: string;
+  thumbnailUrl?: string;
   name: string;
   tags: string[];
   folder: string;
   mimeType?: string;
   sizeBytes?: number;
+  visionDescription?: string;
+  visionAnalyzedAt?: string | null;
   createdAt: string;
 }
 
@@ -934,6 +1176,27 @@ export interface StudioGenerateResponse {
   kind: string;
   output: string;
   variants: string[];
+  contextUsed?: ContextUsedSummary | null;
+}
+
+export interface ImageProviderAttempt {
+  provider: string;
+  ok: boolean;
+  skipped?: boolean;
+  error?: string;
+  model?: string;
+}
+
+export interface StudioImageGenerateResponse {
+  assetId: string;
+  url: string;
+  thumbnailUrl?: string;
+  caption: string;
+  altText: string;
+  imagePrompt: string;
+  imageProvider: string;
+  providerAttempts?: ImageProviderAttempt[];
+  contextUsed?: ContextUsedSummary | null;
 }
 
 export interface RankHistoryPoint {
@@ -1012,12 +1275,14 @@ export interface SuggestKeywordItem {
 
 export interface SuggestKeywordsResponse {
   keywords: SuggestKeywordItem[];
+  contextUsed?: ContextUsedSummary | null;
 }
 
 export interface GbpPostWriteResponse {
   summary: string;
   callToAction: string;
   variants: string[];
+  contextUsed?: ContextUsedSummary | null;
 }
 
 export interface AdAccount {
@@ -1094,6 +1359,7 @@ export interface AdsOptimizeResponse {
     payload?: Record<string, unknown>;
   }[];
   insightIds: string[];
+  contextUsed?: ContextUsedSummary | null;
 }
 
 export interface AttributionCredit {
@@ -1349,6 +1615,76 @@ export interface NotificationPrefs {
   digestDaily: boolean;
 }
 
+export type CascadeMode = "draft+finalize" | "claude-only" | "free-only";
+
+export interface AISettings {
+  monthlyClaudeTokenBudget: number;
+  budgetPrefersFreeThresholdPct: number;
+  featureModes: Record<string, CascadeMode>;
+  freeTextProviderOrder: string[];
+}
+
+export interface AIProviderStatus {
+  provider: string;
+  type: string;
+  status: string;
+}
+
+export interface AIUsageSummary {
+  month: string;
+  totalCalls: number;
+  claudeTokens: number;
+  freeTokens: number;
+  estimatedSavingsInr: number;
+  byProvider: { provider: string; calls: number; tokens: number }[];
+  byFeature: { feature: string; calls: number; tokens: number }[];
+  budgetUsedPct: number;
+  monthlyClaudeTokenBudget: number;
+}
+
+export interface AIFeatureModeEntry {
+  key: string;
+  label: string;
+  category: string;
+  defaultMode: CascadeMode;
+  assignedMode: CascadeMode;
+  modeLabel: string;
+  endpoint: string;
+  description: string;
+}
+
+export interface CascadeTrace {
+  feature: string;
+  mode: CascadeMode;
+  draftProvider?: string | null;
+  finalProvider?: string | null;
+  cached?: boolean;
+  budgetUsedPct?: number;
+}
+
+export interface AIDemoResult {
+  output: string;
+  trace: CascadeTrace;
+  contextUsed?: ContextUsedSummary | null;
+  safetyNote: string;
+}
+
+export interface GrowthOpportunity {
+  _id: string;
+  clientId: string;
+  weekOf: string;
+  kind: string;
+  title: string;
+  reasoning: string;
+  recommendation: string;
+  priority: number;
+  status: "open" | "drafted" | "dismissed";
+  signals: string[];
+  proposalId?: string | null;
+  scanId?: string;
+  createdAt?: string;
+}
+
 export interface AuditLogEntry {
   _id: string;
   userId: string;
@@ -1386,6 +1722,16 @@ export interface ClientUsageRow {
   funnels: number;
   aiCallsMonth: number;
   integrationsConnected: number;
+  limits?: {
+    maxWorkflows: number;
+    maxFunnels: number;
+    maxAiCallsMonthly: number;
+  };
+  overLimit?: {
+    workflows: boolean;
+    funnels: boolean;
+    ai: boolean;
+  };
 }
 
 export interface BillingUsage {

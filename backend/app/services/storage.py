@@ -69,8 +69,12 @@ async def upload_bytes(
 
     if provider == "s3" and settings.aws_s3_bucket:
         key = f"{client_id}/{folder}/{safe}"
-        url = await _upload_s3(content=content, key=key, mime_type=mime_type)
-        return url, key
+        try:
+            url = await _upload_s3(content=content, key=key, mime_type=mime_type)
+            return url, key
+        except StorageError as exc:
+            logger.warning("S3 upload failed, using local storage fallback: %s", exc)
+            return _upload_mock(client_id=client_id, filename=safe, content=content), f"mock-fallback:{key}"
 
     return _upload_mock(client_id=client_id, filename=safe, content=content), f"mock:{client_id}/{safe}"
 
@@ -156,6 +160,16 @@ async def _upload_s3(*, content: bytes, key: str, mime_type: str) -> str:
     if settings.aws_s3_public_base_url:
         return f"{settings.aws_s3_public_base_url.rstrip('/')}/{key}"
     return f"https://{bucket}.s3.{region}.amazonaws.com/{key}"
+
+
+def thumbnail_url_for(*, url: str, mime_type: str, provider: StorageProvider | None = None) -> str:
+    """Best-effort thumbnail URL for grid previews."""
+    if not mime_type.startswith("image/"):
+        return ""
+    p = provider or _provider()
+    if p == "cloudinary" and "cloudinary.com" in url and "/upload/" in url:
+        return url.replace("/upload/", "/upload/c_fill,w_240,h_240/", 1)
+    return url
 
 
 def mime_from_filename(filename: str) -> str:

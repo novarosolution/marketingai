@@ -7,7 +7,7 @@ from datetime import date, timedelta
 from typing import Any
 
 from bson import ObjectId
-from fastapi import APIRouter, Depends, HTTPException, status
+from fastapi import APIRouter, Depends, File, HTTPException, Query, UploadFile, status
 from fastapi.responses import StreamingResponse
 from motor.motor_asyncio import AsyncIOMotorDatabase
 
@@ -46,6 +46,8 @@ from app.models.ai import (
     SocialReplyCommentResponse,
     StudioGenerateRequest,
     StudioGenerateResponse,
+    StudioImageGenerateRequest,
+    StudioImageGenerateResponse,
     SuggestKeywordsRequest,
     SuggestKeywordsResponse,
     GbpPostWriteRequest,
@@ -57,6 +59,23 @@ from app.models.ai import (
     MonthlySummaryResponse,
     ReviewReplyDraftRequest,
     ReviewReplyDraftResponse,
+    TranslateRequest,
+    TranslateResponse,
+    TranscribeResponse,
+    DataQueryRequest,
+    DataQueryResponse,
+    AltTextRequest,
+    AltTextResponse,
+    TagSuggestRequest,
+    TagSuggestResponse,
+    SentimentRequest,
+    SentimentResponse,
+    IntentRequest,
+    IntentResponse,
+    ExtractRequest,
+    ExtractResponse,
+    LeadScoreRationaleRequest,
+    LeadScoreRationaleResponse,
     CampaignBriefRequest,
     CampaignBriefResponse,
     ChatRequest,
@@ -74,11 +93,25 @@ from app.models.strategy import StrategyRead
 from app.db import get_db
 from app.services.ai_service import AIServiceError, SYS, async_call_claude, stream_claude
 from app.services.ai_generator import extract_json, generate_json, generate_text
-from app.services.context import (
-    format_client_context,
-    get_client_doc,
-    summarize_client_metrics,
+from app.services.ai_client_context import (
+    ROLE_ADS,
+    ROLE_COPY,
+    ROLE_CRM,
+    ROLE_EMAIL,
+    ROLE_GBP,
+    ROLE_SEO,
+    ROLE_SOCIAL,
+    ROLE_SOCIAL_COMMUNITY,
+    ROLE_STUDIO,
+    ROLE_STUDIO_ADS,
+    ROLE_STUDIO_BLOG,
+    ROLE_STUDIO_REPURPOSE,
+    ClientAIPackage,
+    build_client_system,
+    client_aware_json,
+    prepare_client_ai,
 )
+from app.services.context import get_client_context
 from app.utils.crud import get_doc_or_404, parse_object_id
 
 router = APIRouter(prefix="/ai", tags=["ai"])
@@ -86,6 +119,22 @@ router = APIRouter(prefix="/ai", tags=["ai"])
 
 def _ai_http_error(exc: AIServiceError) -> HTTPException:
     return HTTPException(status_code=exc.status_code, detail=str(exc))
+
+
+def _cascade_ctx(
+    db: AsyncIOMotorDatabase,
+    user: dict,
+    client_id: str | None,
+    feature: str,
+) -> dict:
+    """Kwargs for cascade-aware generate_text/json."""
+    return {
+        "db": db,
+        "team_id": user.get("teamId"),
+        "client_id": client_id,
+        "user_id": user.get("_id"),
+        "feature": feature,
+    }
 
 
 def _messages_for_claude(stored: list[dict[str, Any]]) -> list[dict[str, str]]:
@@ -103,8 +152,8 @@ async def _resolve_business_context(
     business: Any | None,
 ) -> tuple[str, ObjectId | None]:
     if client_id:
-        client = await get_client_doc(db, client_id)
-        return format_client_context(client), parse_object_id(client_id, "clientId")
+        ctx = await get_client_context(db, client_id)
+        return ctx, parse_object_id(client_id, "clientId")
     if business:
         lines = [
             f"Business: {business.name} ({business.type}, {business.industry})",
@@ -175,17 +224,20 @@ async def chat(
     _user: dict = Depends(require_role("member")),
     db: AsyncIOMotorDatabase = Depends(get_db),
 ) -> ChatResponse | StreamingResponse:
+    from app.services.ai_usage import enforce_ai_limits, log_ai_call
+
     user_oid = _user["_id"]
     now = utc_now()
 
-    context_block = ""
-    if payload.client_id:
-        client = await get_client_doc(db, payload.client_id)
-        metrics_summary = await summarize_client_metrics(db, payload.client_id)
-        context_block = (
-            f"\n\n--- Live client context ---\n"
-            f"{format_client_context(client)}\n\n{metrics_summary}"
-        )
+    await enforce_ai_limits(db, _user["teamId"], payload.client_id)
+
+    pkg = (
+        await prepare_client_ai(db, payload.client_id)
+        if payload.client_id
+        else ClientAIPackage.empty()
+    )
+    system_prompt = build_client_system(SYS, pkg)
+    ctx_used = pkg.context_used if pkg.client_id else None
 
     if payload.conversation_id:
         conv = await get_doc_or_404(db.conversations, payload.conversation_id)
@@ -213,9 +265,24 @@ async def chat(
         async def sse_generator():
             full_reply: list[str] = []
             try:
-                async for chunk in stream_claude(claude_messages, system=SYS + context_block):
-                    full_reply.append(chunk)
-                    yield f"data: {json.dumps({'text': chunk})}\n\n"
+                from app.config import settings as app_settings
+                from app.services.ai_providers.bedrock import BedrockProvider
+                from app.services.ai_providers.registry import generate_chat_text
+
+                use_bedrock = (
+                    app_settings.bedrock_prefer_over_claude or not app_settings.anthropic_configured()
+                ) and BedrockProvider().is_available()
+                if use_bedrock:
+                    bedrock = BedrockProvider()
+                    async for chunk in bedrock.stream_messages(
+                        claude_messages, system=system_prompt, max_tokens=1200
+                    ):
+                        full_reply.append(chunk)
+                        yield f"data: {json.dumps({'text': chunk})}\n\n"
+                else:
+                    async for chunk in stream_claude(claude_messages, system=system_prompt):
+                        full_reply.append(chunk)
+                        yield f"data: {json.dumps({'text': chunk})}\n\n"
             except AIServiceError as exc:
                 yield f"data: {json.dumps({'error': str(exc)})}\n\n"
                 return
@@ -230,18 +297,39 @@ async def chat(
                 {"_id": parse_object_id(conv["_id"])},
                 {"$set": {"messages": history, "updatedAt": utc_now()}},
             )
-            yield f"data: {json.dumps({'conversationId': conv['_id'], 'done': True})}\n\n"
+            await log_ai_call(db, user=_user, client_id=payload.client_id, endpoint="chat")
+            ctx_payload = ctx_used.model_dump(by_alias=True, mode="json") if ctx_used else None
+            yield f"data: {json.dumps({'conversationId': conv['_id'], 'done': True, 'contextUsed': ctx_payload})}\n\n"
 
         return StreamingResponse(sse_generator(), media_type="text/event-stream")
 
     try:
-        reply = await async_call_claude(
+        from app.services.ai_providers.registry import generate_chat_text
+
+        chat_result = await generate_chat_text(
             claude_messages,
-            system=SYS + context_block,
+            system=system_prompt,
             max_tokens=1200,
         )
+        reply = chat_result.text
     except AIServiceError as exc:
         raise _ai_http_error(exc) from exc
+
+    from app.services.ai_settings_service import log_model_call
+
+    await log_model_call(
+        db,
+        team_id=_user.get("teamId"),
+        client_id=payload.client_id,
+        feature="chat",
+        mode="aws-first" if chat_result.provider == "bedrock" else "claude-only",
+        provider=chat_result.provider,
+        model=chat_result.model,
+        input_tokens=chat_result.input_tokens,
+        output_tokens=chat_result.output_tokens,
+        stage="final",
+        user_id=_user.get("_id"),
+    )
 
     assistant = Message(role="assistant", content=reply, ts=utc_now())
     history.append(assistant.model_dump(by_alias=True, mode="json"))
@@ -250,11 +338,13 @@ async def chat(
         {"_id": parse_object_id(conv["_id"])},
         {"$set": {"messages": history, "updatedAt": utc_now()}},
     )
+    await log_ai_call(db, user=_user, client_id=payload.client_id, endpoint="chat")
 
     return ChatResponse(
         conversationId=conv["_id"],
         reply=reply,
         messages=[Message.model_validate(m) for m in history],
+        contextUsed=ctx_used,
     )
 
 
@@ -284,7 +374,9 @@ async def generate_strategy(
     )
 
     try:
-        plan_markdown = await generate_text(prompt, max_tokens=2500)
+        plan_markdown = await generate_text(
+            prompt, max_tokens=2500, **_cascade_ctx(db, _user, payload.client_id, "strategy")
+        )
     except AIServiceError as exc:
         raise _ai_http_error(exc) from exc
 
@@ -345,22 +437,22 @@ async def adapt_strategy(
 ) -> StrategyAIResponse:
     strategy = await get_doc_or_404(db.strategies, payload.strategy_id)
     client_id = str(strategy["clientId"])
-    client = await get_client_doc(db, client_id)
-    metrics_summary = await summarize_client_metrics(db, client_id)
+    kb = await get_client_context(db, client_id)
 
     prompt = (
         f"The current strategy (v{strategy['version']}) may be underperforming.\n\n"
         f"## Current goal\n{strategy['goal']}\n\n"
         f"## Current plan\n{strategy['planMarkdown']}\n\n"
-        f"## Client\n{format_client_context(client)}\n\n"
-        f"## Recent metrics\n{metrics_summary}\n\n"
+        f"## Client knowledge base\n{kb}\n\n"
         "Propose a different Plan B approach in markdown. Explain why it should work "
         "better given the data, what to stop doing, what to start, revised ₹ budgets, "
         "and new KPI targets. Include **Channels:** and **KPIs:** lines at the end."
     )
 
     try:
-        plan_markdown = await generate_text(prompt, max_tokens=2500)
+        plan_markdown = await generate_text(
+            prompt, max_tokens=2500, **_cascade_ctx(db, _user, client_id, "strategy_adapt")
+        )
     except AIServiceError as exc:
         raise _ai_http_error(exc) from exc
 
@@ -402,9 +494,7 @@ async def campaign_brief(
 ) -> CampaignBriefResponse:
     context = ""
     if payload.client_id:
-        client = await get_client_doc(db, payload.client_id)
-        metrics_summary = await summarize_client_metrics(db, payload.client_id)
-        context = f"\n\nClient context:\n{format_client_context(client)}\n\n{metrics_summary}"
+        context = f"\n\nClient knowledge base:\n{await get_client_context(db, payload.client_id)}"
 
     prompt = (
         f"Create a structured campaign brief for this goal: {payload.goal}{context}\n\n"
@@ -423,7 +513,9 @@ async def campaign_brief(
     )
 
     try:
-        data = await generate_json(prompt, max_tokens=1500)
+        data = await generate_json(
+            prompt, max_tokens=1500, **_cascade_ctx(db, _user, payload.client_id, "campaign_brief")
+        )
         return CampaignBriefResponse.model_validate(data)
     except AIServiceError as exc:
         raise _ai_http_error(exc) from exc
@@ -458,7 +550,9 @@ async def content_week(
     )
 
     try:
-        data = await generate_json(prompt, max_tokens=3000)
+        data = await generate_json(
+            prompt, max_tokens=3000, **_cascade_ctx(db, _user, payload.client_id, "content_week")
+        )
         if not isinstance(data, list):
             raise AIServiceError("Expected a JSON array for content week")
         week = [ContentDayPlan.model_validate(day) for day in data]
@@ -501,13 +595,11 @@ async def analyze_client(
     _user: dict = Depends(require_role("member")),
     db: AsyncIOMotorDatabase = Depends(get_db),
 ) -> AnalyzeResponse:
-    client = await get_client_doc(db, payload.client_id)
-    metrics_summary = await summarize_client_metrics(db, payload.client_id, days=30)
+    kb = await get_client_context(db, payload.client_id, metrics_days=30)
 
     prompt = (
         f"Analyze marketing performance and recommend prioritized actions.\n\n"
-        f"Client:\n{format_client_context(client)}\n\n"
-        f"Metrics:\n{metrics_summary}\n\n"
+        f"{kb}\n\n"
         "Return ONLY valid JSON:\n"
         "{\n"
         '  "summary": "2-3 sentence overview",\n'
@@ -520,7 +612,9 @@ async def analyze_client(
     )
 
     try:
-        data = await generate_json(prompt, max_tokens=1500)
+        data = await generate_json(
+            prompt, max_tokens=1500, **_cascade_ctx(db, _user, payload.client_id, "analyze")
+        )
         summary = data.get("summary", "")
         actions_raw = data.get("actions", [])
         actions = [AnalyzeAction.model_validate(a) for a in actions_raw[:4]]
@@ -572,16 +666,7 @@ async def summarize_contact(
         f"- [{a.get('type', 'note').upper()}] {a.get('at', '')}: {a.get('body', '')[:200]}"
         for a in activities
     ) or "No activities yet."
-    client_ctx = ""
-    try:
-        client = await get_client_doc(db, str(contact["clientId"]))
-        client_ctx = format_client_context(client)
-    except HTTPException:
-        client_ctx = "Client context unavailable."
-
-    prompt = (
-        f"You are Novaro CRM assistant for a Gujarat digital marketing agency.\n\n"
-        f"{client_ctx}\n\n"
+    user_prompt = (
         f"Contact: {contact.get('name')}\n"
         f"Email: {contact.get('email', '')} | Phone: {contact.get('phone', '')}\n"
         f"WhatsApp: {contact.get('whatsapp', '')}\n"
@@ -590,11 +675,19 @@ async def summarize_contact(
         f"Tags: {', '.join(contact.get('tags', []))}\n\n"
         f"Activity timeline:\n{timeline}\n\n"
         "Return JSON only:\n"
-        '{"summary":"2-3 sentence summary","nextStep":"one concrete next action"}\n'
+        '{"summary":"2-3 sentence summary referencing client offerings","nextStep":"one concrete next action"}\n'
         "Be specific for Indian SMB context (WhatsApp, local language, ₹ budgets)."
     )
     try:
-        data = await generate_json(prompt, max_tokens=800)
+        data, ctx_used = await client_aware_json(
+            db,
+            str(contact["clientId"]),
+            ROLE_CRM,
+            user_prompt,
+            max_tokens=800,
+            feature="crm_summarize",
+            user=_user,
+        )
         summary = data.get("summary", "Unable to summarize.")
         next_step = data.get("nextStep", data.get("next_step", "Follow up via WhatsApp."))
     except AIServiceError as exc:
@@ -604,6 +697,7 @@ async def summarize_contact(
         contactId=payload.contact_id,
         summary=summary,
         nextStep=next_step,
+        contextUsed=ctx_used,
     )
 
 
@@ -622,12 +716,14 @@ async def deals_at_risk(
         query["pipelineId"] = parse_object_id(payload.pipeline_id, "pipelineId")
 
     deals = await db.deals.find(query).sort("expectedClose", 1).limit(30).to_list(30)
+    pkg = await prepare_client_ai(db, payload.client_id)
     if not deals:
         return DealsAtRiskResponse(
             clientId=payload.client_id,
             summary="No open deals in this pipeline.",
             atRiskDeals=[],
             actions=["Add deals to the pipeline to track revenue."],
+            contextUsed=pkg.context_used,
         )
 
     today = date.today()
@@ -642,25 +738,24 @@ async def deals_at_risk(
         )
     deals_block = "\n".join(lines)
 
-    client_ctx = ""
-    try:
-        client = await get_client_doc(db, payload.client_id)
-        client_ctx = format_client_context(client)
-    except HTTPException:
-        client_ctx = "Client context unavailable."
-
-    prompt = (
-        f"You are Novaro CRM assistant for a Gujarat digital marketing agency.\n\n"
-        f"{client_ctx}\n\n"
+    user_prompt = (
         f"Open deals pipeline:\n{deals_block}\n\n"
         "Identify deals at risk (stalled, low probability, overdue close date, large value stuck early).\n"
         "Return JSON only:\n"
-        '{"summary":"2-3 sentence overview","atRiskDeals":[{"dealId":"...","title":"...","risk":"why at risk","recommendation":"specific action"}],"actions":["team-level action 1","action 2"]}\n'
+        '{"summary":"2-3 sentence overview referencing client services","atRiskDeals":[{"dealId":"...","title":"...","risk":"why at risk","recommendation":"specific action"}],"actions":["team-level action 1","action 2"]}\n'
         "Use deal titles from the list. For dealId use a placeholder matching title if id unknown.\n"
         "Be specific: WhatsApp follow-ups, proposal revisions, discount caps in ₹."
     )
     try:
-        data = await generate_json(prompt, max_tokens=1200)
+        data, ctx_used = await client_aware_json(
+            db,
+            payload.client_id,
+            ROLE_CRM,
+            user_prompt,
+            max_tokens=1200,
+            feature="deals_at_risk",
+            user=_user,
+        )
         summary = data.get("summary", "Review open deals for stalled opportunities.")
         raw_risk = data.get("atRiskDeals", data.get("at_risk_deals", []))
         at_risk: list[AtRiskDeal] = []
@@ -691,6 +786,7 @@ async def deals_at_risk(
         summary=summary,
         atRiskDeals=at_risk,
         actions=actions,
+        contextUsed=ctx_used,
     )
 
 
@@ -701,13 +797,6 @@ async def write_form_copy(
     db: AsyncIOMotorDatabase = Depends(get_db),
 ) -> FormCopyResponse:
     """Generate marketing copy for a lead capture form."""
-    client_ctx = ""
-    try:
-        client = await get_client_doc(db, payload.client_id)
-        client_ctx = format_client_context(client)
-    except HTTPException:
-        client_ctx = "Client context unavailable."
-
     form_ctx = payload.name or "Lead form"
     if payload.form_id:
         try:
@@ -718,23 +807,30 @@ async def write_form_copy(
             pass
 
     labels = ", ".join(payload.field_labels) if payload.field_labels else "name, email, phone"
-    prompt = (
-        f"You are Novaro copywriter for a Gujarat digital marketing agency.\n\n"
-        f"{client_ctx}\n\n"
+    user_prompt = (
         f"Form: {form_ctx}\nFields: {labels}\nExtra context: {payload.context or 'none'}\n\n"
-        "Write concise, conversion-focused copy for Indian SMB leads (WhatsApp follow-up, ₹ budgets).\n"
+        "Write concise, conversion-focused copy using client services and USPs.\n"
         "Return JSON only:\n"
         '{"headline":"...","description":"1-2 sentences","fieldPlaceholders":{"name":"...","email":"..."},'
         '"submitButton":"...","consentText":"DPDP-compliant consent under India DPDP Act 2023"}\n'
     )
     try:
-        data = await generate_json(prompt, max_tokens=900)
+        data, ctx_used = await client_aware_json(
+            db,
+            payload.client_id,
+            ROLE_COPY,
+            user_prompt,
+            max_tokens=900,
+            feature="form_copy",
+            user=_user,
+        )
         return FormCopyResponse(
             headline=data.get("headline", "Get in touch"),
             description=data.get("description", ""),
             fieldPlaceholders=data.get("fieldPlaceholders", {}),
             submitButton=data.get("submitButton", "Submit"),
             consentText=data.get("consentText", ""),
+            contextUsed=ctx_used,
         )
     except AIServiceError as exc:
         raise _ai_http_error(exc) from exc
@@ -747,13 +843,6 @@ async def write_landing_page_copy(
     db: AsyncIOMotorDatabase = Depends(get_db),
 ) -> LandingPageCopyResponse:
     """Generate block copy for a landing page."""
-    client_ctx = ""
-    try:
-        client = await get_client_doc(db, payload.client_id)
-        client_ctx = format_client_context(client)
-    except HTTPException:
-        client_ctx = "Client context unavailable."
-
     blocks_ctx = payload.block_types or ["hero", "text", "form", "cta"]
     page_name = payload.name or "Landing page"
     if payload.page_id:
@@ -764,23 +853,27 @@ async def write_landing_page_copy(
         except HTTPException:
             pass
 
-    prompt = (
-        f"You are Novaro copywriter for a Gujarat digital marketing agency.\n\n"
-        f"{client_ctx}\n\n"
+    user_prompt = (
         f"Landing page: {page_name}\nBlock types: {', '.join(blocks_ctx)}\n"
         f"Context: {payload.context or 'lead generation'}\n\n"
         "Return JSON only with a blocks array. Each block: {type, props}.\n"
-        "Types: hero (headline, subheadline, ctaText), text (content markdown), "
-        "image (alt, caption), form (headline), cta (headline, buttonText, buttonUrl).\n"
-        "Use Indian English, ₹ where relevant, WhatsApp-friendly CTAs.\n"
+        "Reference client services and USPs in headlines.\n"
         '{"blocks":[{"type":"hero","props":{"headline":"...","subheadline":"...","ctaText":"..."}}]}'
     )
     try:
-        data = await generate_json(prompt, max_tokens=1500)
+        data, ctx_used = await client_aware_json(
+            db,
+            payload.client_id,
+            ROLE_COPY,
+            user_prompt,
+            max_tokens=1500,
+            feature="landing_copy",
+            user=_user,
+        )
         blocks = data.get("blocks", [])
         if not isinstance(blocks, list):
             blocks = []
-        return LandingPageCopyResponse(blocks=blocks[:12])
+        return LandingPageCopyResponse(blocks=blocks[:12], contextUsed=ctx_used)
     except AIServiceError as exc:
         raise _ai_http_error(exc) from exc
 
@@ -794,8 +887,7 @@ async def design_funnel(
     """Design a marketing funnel to achieve a stated goal."""
     client_ctx = ""
     try:
-        client = await get_client_doc(db, payload.client_id)
-        client_ctx = format_client_context(client)
+        client_ctx = await get_client_context(db, payload.client_id)
     except HTTPException:
         client_ctx = "Client context unavailable."
 
@@ -823,7 +915,9 @@ async def design_funnel(
         "Include 4-7 steps. Prefer existing page/form refs when available. Indian SMB context."
     )
     try:
-        data = await generate_json(prompt, max_tokens=1200)
+        data = await generate_json(
+            prompt, max_tokens=1200, **_cascade_ctx(db, _user, payload.client_id, "funnel_design")
+        )
         raw_steps = data.get("steps", [])
         steps: list[FunnelDesignStep] = []
         for i, s in enumerate(raw_steps[:10]):
@@ -852,31 +946,29 @@ async def write_email(
 ) -> EmailWriteResponse:
     from app.services.email_html import compile_blocks_to_html
 
-    client_ctx = ""
-    try:
-        client = await get_client_doc(db, payload.client_id)
-        client_ctx = format_client_context(client)
-    except HTTPException:
-        client_ctx = ""
-
-    prompt = (
-        f"You are Novaro email copywriter for a Gujarat digital marketing agency.\n\n"
-        f"{client_ctx}\n\nGoal: {payload.goal or 'Engage leads'}\nTone: {payload.tone}\n\n"
+    user_prompt = (
+        f"Goal: {payload.goal or 'Engage leads'}\nTone: {payload.tone}\n\n"
         "Return JSON with MJML-style blocks for an email builder:\n"
-        '{"subject":"...","blocks":[{"id":"b1","type":"header","props":{"text":"..."}},'
-        '{"id":"b2","type":"text","props":{"content":"..."}},'
-        '{"id":"b3","type":"button","props":{"label":"...","url":"..."}}]}\n'
-        "Block types: header, text, button, image, divider. Use {{name}} for personalization.\n"
-        "Indian SMB context, WhatsApp-friendly, ₹ where relevant."
+        '{"subject":"...","blocks":[{"id":"b1","type":"header","props":{"text":"..."}}]}\n'
+        "Reference client offerings and USPs. Use {{name}} for personalization."
     )
     try:
-        data = await generate_json(prompt, max_tokens=1500)
+        data, ctx_used = await client_aware_json(
+            db,
+            payload.client_id,
+            ROLE_EMAIL,
+            user_prompt,
+            max_tokens=1500,
+            feature="email",
+            user=_user,
+        )
         blocks = data.get("blocks", [])
         html = compile_blocks_to_html(blocks) if blocks else ""
         return EmailWriteResponse(
             subject=data.get("subject", "Update from Novaro"),
             blocks=blocks,
             html=html,
+            contextUsed=ctx_used,
         )
     except AIServiceError as exc:
         raise _ai_http_error(exc) from exc
@@ -888,25 +980,25 @@ async def subject_line_variants(
     _user: dict = Depends(require_role("member")),
     db: AsyncIOMotorDatabase = Depends(get_db),
 ) -> SubjectLinesResponse:
-    client_ctx = ""
-    try:
-        client = await get_client_doc(db, payload.client_id)
-        client_ctx = format_client_context(client)
-    except HTTPException:
-        client_ctx = ""
-
-    prompt = (
-        f"You are Novaro email strategist.\n\n{client_ctx}\n\n"
+    user_prompt = (
         f"Email context: {payload.context or 'Marketing email'}\n"
         f"Current subject: {payload.current_subject or 'none'}\n\n"
-        "Write 3 distinct subject line variants optimized for open rate.\n"
+        "Write 3 distinct subject lines referencing client services.\n"
         'Return JSON only: {"variants":["line 1","line 2","line 3"]}\n'
         "Keep under 60 chars. Indian English OK. No spammy ALL CAPS."
     )
     try:
-        data = await generate_json(prompt, max_tokens=400)
+        data, ctx_used = await client_aware_json(
+            db,
+            payload.client_id,
+            ROLE_EMAIL,
+            user_prompt,
+            max_tokens=400,
+            feature="email_subject",
+            user=_user,
+        )
         variants = data.get("variants", [])[:3]
-        return SubjectLinesResponse(variants=[str(v) for v in variants])
+        return SubjectLinesResponse(variants=[str(v) for v in variants], contextUsed=ctx_used)
     except AIServiceError as exc:
         raise _ai_http_error(exc) from exc
 
@@ -922,8 +1014,7 @@ async def draft_reply(
     contact = await get_doc_or_404(db.contacts, payload.contact_id)
     client_ctx = ""
     try:
-        client = await get_client_doc(db, payload.client_id)
-        client_ctx = format_client_context(client)
+        client_ctx = await get_client_context(db, payload.client_id)
     except HTTPException:
         client_ctx = ""
 
@@ -950,7 +1041,9 @@ async def draft_reply(
         "Use Indian English, ₹ if relevant, no markdown."
     )
     try:
-        data = await generate_json(prompt, max_tokens=400)
+        data = await generate_json(
+            prompt, max_tokens=400, **_cascade_ctx(db, _user, payload.client_id, "thread_summary")
+        )
         return DraftReplyResponse(reply=data.get("reply", "Thanks for reaching out!"))
     except AIServiceError as exc:
         raise _ai_http_error(exc) from exc
@@ -964,8 +1057,7 @@ async def write_broadcast(
 ) -> WriteBroadcastResponse:
     client_ctx = ""
     try:
-        client = await get_client_doc(db, payload.client_id)
-        client_ctx = format_client_context(client)
+        client_ctx = await get_client_context(db, payload.client_id)
     except HTTPException:
         client_ctx = ""
 
@@ -980,7 +1072,9 @@ async def write_broadcast(
         "For WhatsApp, suggest an approved-style template name if useful."
     )
     try:
-        data = await generate_json(prompt, max_tokens=500)
+        data = await generate_json(
+            prompt, max_tokens=500, **_cascade_ctx(db, _user, payload.client_id, "messaging_broadcast")
+        )
         return WriteBroadcastResponse(
             body=data.get("body", f"Hi {{name}}, check out {payload.offer}!"),
             templateName=data.get("templateName", ""),
@@ -998,8 +1092,7 @@ async def build_workflow(
 ) -> WorkflowBuildResponse:
     client_ctx = ""
     try:
-        client = await get_client_doc(db, payload.client_id)
-        client_ctx = format_client_context(client)
+        client_ctx = await get_client_context(db, payload.client_id)
     except HTTPException:
         client_ctx = ""
 
@@ -1023,7 +1116,9 @@ async def build_workflow(
         "Use 3-6 steps. Indian SMB context. DPDP-aware messaging."
     )
     try:
-        data = await generate_json(prompt, max_tokens=1800)
+        data = await generate_json(
+            prompt, max_tokens=1800, **_cascade_ctx(db, _user, payload.client_id, "workflow_build")
+        )
         steps = data.get("steps", [])
         for i, s in enumerate(steps):
             if not s.get("id"):
@@ -1046,28 +1141,26 @@ async def generate_week_posts(
 ) -> SocialWeekPostsResponse:
     from datetime import datetime, timedelta
 
-    client_ctx = ""
-    client_oid = None
-    try:
-        client = await get_client_doc(db, payload.client_id)
-        client_ctx = format_client_context(client)
-        client_oid = parse_object_id(payload.client_id)
-    except HTTPException:
-        client_ctx = ""
-
+    client_oid = parse_object_id(payload.client_id)
     start = payload.start_date or date.today().isoformat()
-    prompt = (
-        f"You are Novaro social media manager for a Gujarat digital marketing agency.\n\n"
-        f"{client_ctx}\n\nTheme: {payload.theme or 'General brand awareness'}\n"
+    user_prompt = (
+        f"Theme: {payload.theme or 'General brand awareness'}\n"
         f"Week starting: {start}\n\n"
-        "Generate 7 posts (one per day MON-SUN). Return JSON:\n"
+        "Generate 7 posts (MON-SUN) referencing client offerings and USPs. Return JSON:\n"
         '{"posts":[{"day":"MON","platform":"ig|fb|linkedin|google","content":"...",'
         '"scheduledAt":"09:00","accountPlatforms":["ig","fb"]}]}\n'
-        "Captions ready to publish, India-aware, emojis OK, under 280 chars for X-style, "
-        "longer for LinkedIn. Include CTA where relevant."
+        "Captions ready to publish, India-aware, emojis OK."
     )
     try:
-        data = await generate_json(prompt, max_tokens=2500)
+        data, ctx_used = await client_aware_json(
+            db,
+            payload.client_id,
+            ROLE_SOCIAL,
+            user_prompt,
+            max_tokens=2500,
+            feature="social",
+            user=_user,
+        )
         items = [SocialWeekPostItem.model_validate(p) for p in data.get("posts", [])[:7]]
     except AIServiceError as exc:
         raise _ai_http_error(exc) from exc
@@ -1115,7 +1208,7 @@ async def generate_week_posts(
             )
             saved += 1
 
-    return SocialWeekPostsResponse(posts=items, savedCount=saved)
+    return SocialWeekPostsResponse(posts=items, savedCount=saved, contextUsed=ctx_used)
 
 
 @router.post("/social/reply-comment", response_model=SocialReplyCommentResponse)
@@ -1124,84 +1217,71 @@ async def reply_to_comment(
     _user: dict = Depends(require_role("member")),
     db: AsyncIOMotorDatabase = Depends(get_db),
 ) -> SocialReplyCommentResponse:
-    client_ctx = ""
-    try:
-        client = await get_client_doc(db, payload.client_id)
-        client_ctx = format_client_context(client)
-    except HTTPException:
-        client_ctx = ""
-
-    prompt = (
-        f"You are Novaro social community manager.\n\n{client_ctx}\n\n"
+    user_prompt = (
         f"Platform: {payload.platform}\n"
         f"Post context: {payload.post_context or 'Brand post'}\n"
         f"Comment: {payload.comment_body}\n"
         f"Tone: {payload.tone}\n\n"
-        "Write a helpful, on-brand reply (max 280 chars). Return JSON: {\"reply\":\"...\"}\n"
-        "Indian English OK. Be warm, not salesy."
+        "Write a helpful, on-brand reply using client voice guidelines. Return JSON: {\"reply\":\"...\"}\n"
+        "Max 280 chars. Indian English OK."
     )
     try:
-        data = await generate_json(prompt, max_tokens=300)
-        return SocialReplyCommentResponse(reply=data.get("reply", "Thanks for your comment!"))
+        data, ctx_used = await client_aware_json(
+            db,
+            payload.client_id,
+            ROLE_SOCIAL_COMMUNITY,
+            user_prompt,
+            max_tokens=300,
+            feature="social_reply",
+            reply=data.get("reply", "Thanks for your comment!"),
+            contextUsed=ctx_used,
+        )
     except AIServiceError as exc:
         raise _ai_http_error(exc) from exc
 
 
-async def _studio_prompt(
+async def _studio_user_prompt(
     db: AsyncIOMotorDatabase, payload: StudioGenerateRequest
-) -> str:
+) -> tuple[str, str]:
+    """Return (role, user_prompt) for studio generation."""
     from app.services.brand_context import format_brand_context, get_brand_kit
-
-    client_ctx = ""
-    try:
-        client = await get_client_doc(db, payload.client_id)
-        client_ctx = format_client_context(client)
-    except HTTPException:
-        client_ctx = ""
 
     kit = await get_brand_kit(db, payload.client_id)
     brand_ctx = format_brand_context(kit)
     tone = payload.tone or (kit or {}).get("voice", "professional, friendly")
-
     kind = payload.kind.lower()
+
     if kind == "caption":
-        return (
-            f"You are Novaro content studio copywriter.\n\n{client_ctx}\n{brand_ctx}\n\n"
-            f"Platform: {payload.platform}\nTopic: {payload.topic}\n"
+        role = ROLE_STUDIO
+        user = (
+            f"{brand_ctx}\n\nPlatform: {payload.platform}\nTopic: {payload.topic}\n"
             f"Context: {payload.context}\nTone: {tone}\n\n"
-            "Write 3 caption variants. Return JSON: "
-            '{"output":"best caption","variants":["v1","v2","v3"]}\n'
-            "Use emojis sparingly. India-aware. Under 2200 chars for IG."
+            'Write 3 caption variants. Return JSON: {"output":"best","variants":["v1","v2","v3"]}'
         )
-    if kind == "ad_copy":
-        return (
-            f"You are Novaro performance ads copywriter.\n\n{client_ctx}\n{brand_ctx}\n\n"
-            f"Product/offer: {payload.topic}\nContext: {payload.context}\nTone: {tone}\n\n"
-            "Write Meta/Google ad copy. Return JSON:\n"
-            '{"output":"primary text","variants":["headline 1","headline 2","description"]}\n'
-            "Include ₹ if relevant. Gujarat SMB audience."
+    elif kind == "ad_copy":
+        role = ROLE_STUDIO_ADS
+        user = (
+            f"{brand_ctx}\n\nProduct/offer: {payload.topic}\nContext: {payload.context}\n"
+            f"Tone: {tone}\n\n"
+            'Return JSON: {"output":"primary text","variants":["headline 1","headline 2","description"]}'
         )
-    if kind == "blog_draft":
-        return (
-            f"You are Novaro content strategist.\n\n{client_ctx}\n{brand_ctx}\n\n"
-            f"Topic: {payload.topic}\nBrief: {payload.context}\nTone: {tone}\n\n"
-            "Write a blog draft (400-600 words, markdown). Return JSON:\n"
-            '{"output":"# Title\\n\\nFull markdown body..."}\n'
-            "SEO-friendly H2s. Indian English."
+    elif kind == "blog_draft":
+        role = ROLE_STUDIO_BLOG
+        user = (
+            f"{brand_ctx}\n\nTopic: {payload.topic}\nBrief: {payload.context}\nTone: {tone}\n\n"
+            'Return JSON: {"output":"# Title\\n\\nFull markdown body..."}'
         )
-    if kind in ("repurpose", "long_to_short"):
-        return (
-            f"You are Novaro repurposing editor.\n\n{client_ctx}\n{brand_ctx}\n\n"
-            f"Long-form source:\n{payload.long_form or payload.context}\n\n"
-            f"Target platform: {payload.platform}\nTone: {tone}\n\n"
-            "Repurpose into short-form pieces. Return JSON:\n"
-            '{"output":"main short post","variants":["IG caption","LinkedIn post","WhatsApp broadcast"]}\n'
+    elif kind in ("repurpose", "long_to_short"):
+        role = ROLE_STUDIO_REPURPOSE
+        user = (
+            f"{brand_ctx}\n\nLong-form:\n{payload.long_form or payload.context}\n"
+            f"Platform: {payload.platform}\nTone: {tone}\n\n"
+            'Return JSON: {"output":"main","variants":["IG","LinkedIn","WhatsApp"]}'
         )
-    return (
-        f"You are Novaro content studio.\n\n{client_ctx}\n{brand_ctx}\n\n"
-        f"Task ({kind}): {payload.topic}\n{payload.context}\n"
-        'Return JSON: {"output":"...","variants":[]}'
-    )
+    else:
+        role = ROLE_STUDIO
+        user = f"{brand_ctx}\n\nTask ({kind}): {payload.topic}\n{payload.context}"
+    return role, user
 
 
 @router.post("/studio/generate", response_model=StudioGenerateResponse)
@@ -1210,13 +1290,22 @@ async def studio_generate(
     _user: dict = Depends(require_role("member")),
     db: AsyncIOMotorDatabase = Depends(get_db),
 ) -> StudioGenerateResponse:
-    prompt = await _studio_prompt(db, payload)
+    role, user_prompt = await _studio_user_prompt(db, payload)
     try:
-        data = await generate_json(prompt, max_tokens=2500)
+        data, ctx_used = await client_aware_json(
+            db,
+            payload.client_id,
+            role,
+            user_prompt,
+            max_tokens=2500,
+            feature="studio",
+            user=_user,
+        )
         return StudioGenerateResponse(
             kind=payload.kind,
             output=data.get("output", ""),
             variants=[str(v) for v in data.get("variants", [])[:5]],
+            contextUsed=ctx_used,
         )
     except AIServiceError as exc:
         raise _ai_http_error(exc) from exc
@@ -1258,29 +1347,63 @@ async def studio_repurpose(
     return await studio_generate(payload.model_copy(update={"kind": "repurpose"}), _user, db)
 
 
+@router.post("/studio/generate-image", response_model=StudioImageGenerateResponse)
+async def studio_generate_image(
+    payload: StudioImageGenerateRequest,
+    user: dict = Depends(require_role("member")),
+    db: AsyncIOMotorDatabase = Depends(get_db),
+) -> StudioImageGenerateResponse:
+    """Claude writes prompt → free provider renders → caption/alt → asset library."""
+    from app.services.ai_image import generate_client_image
+    from app.services.audit import log_audit
+
+    try:
+        result = await generate_client_image(
+            db,
+            client_id=payload.client_id,
+            brief=payload.brief or "On-brand social media image",
+            team_id=user["teamId"],
+            user_id=user.get("_id"),
+            width=payload.width,
+            height=payload.height,
+        )
+    except AIServiceError as exc:
+        raise _ai_http_error(exc) from exc
+
+    await log_audit(
+        db,
+        user=user,
+        action="create",
+        resource="assets",
+        resource_id=result["assetId"],
+        client_id=payload.client_id,
+        meta={"source": "ai_image", "provider": result["imageProvider"]},
+    )
+    return StudioImageGenerateResponse.model_validate(result)
+
+
 @router.post("/seo/suggest-keywords", response_model=SuggestKeywordsResponse)
 async def suggest_keywords(
     payload: SuggestKeywordsRequest,
     _user: dict = Depends(require_role("member")),
     db: AsyncIOMotorDatabase = Depends(get_db),
 ) -> SuggestKeywordsResponse:
-    client_ctx = ""
-    try:
-        client = await get_client_doc(db, payload.client_id)
-        client_ctx = format_client_context(client)
-    except HTTPException:
-        client_ctx = ""
-
-    prompt = (
-        f"You are Novaro SEO strategist for Gujarat SMB clients.\n\n{client_ctx}\n\n"
+    user_prompt = (
         f"Locale: {payload.locale}\nSeed topic: {payload.seed or 'digital marketing services'}\n\n"
-        "Suggest 10 local SEO keywords. Return JSON:\n"
-        '{"keywords":[{"keyword":"...","volume":1200,"difficulty":"medium","intent":"commercial"}]}\n'
-        "Mix Hindi-English search terms Indians use. Include city names when relevant."
+        "Suggest 10 local SEO keywords for this client's services. Return JSON:\n"
+        '{"keywords":[{"keyword":"...","volume":1200,"difficulty":"medium","intent":"commercial"}]}'
     )
     try:
-        data = await generate_json(prompt, max_tokens=1200)
-        return SuggestKeywordsResponse(keywords=data.get("keywords", [])[:10])
+        data, ctx_used = await client_aware_json(
+            db,
+            payload.client_id,
+            ROLE_SEO,
+            user_prompt,
+            max_tokens=1200,
+            feature="seo",
+            user=_user,
+        )
+        return SuggestKeywordsResponse(keywords=data.get("keywords", [])[:10], contextUsed=ctx_used)
     except AIServiceError as exc:
         raise _ai_http_error(exc) from exc
 
@@ -1293,30 +1416,29 @@ async def write_gbp_post(
 ) -> GbpPostWriteResponse:
     from app.services.brand_context import format_brand_context, get_brand_kit
 
-    client_ctx = ""
-    try:
-        client = await get_client_doc(db, payload.client_id)
-        client_ctx = format_client_context(client)
-    except HTTPException:
-        client_ctx = ""
-
     kit = await get_brand_kit(db, payload.client_id)
     brand_ctx = format_brand_context(kit)
 
-    prompt = (
-        f"You are Novaro local SEO copywriter.\n\n{client_ctx}\n{brand_ctx}\n\n"
-        f"Topic: {payload.topic}\nOffer: {payload.offer}\nTone: {payload.tone}\n\n"
-        "Write a Google Business Profile post (max 1500 chars). Return JSON:\n"
-        '{"summary":"...","callToAction":"LEARN_MORE|BOOK|CALL|ORDER",'
-        '"variants":["alt version 1","alt version 2"]}\n'
-        "Include local CTA, ₹ if relevant, DPDP-safe language."
+    user_prompt = (
+        f"{brand_ctx}\n\nTopic: {payload.topic}\nOffer: {payload.offer}\nTone: {payload.tone}\n\n"
+        "Write a Google Business Profile post referencing client services. Return JSON:\n"
+        '{"summary":"...","callToAction":"LEARN_MORE","variants":["alt 1","alt 2"]}'
     )
     try:
-        data = await generate_json(prompt, max_tokens=800)
+        data, ctx_used = await client_aware_json(
+            db,
+            payload.client_id,
+            ROLE_GBP,
+            user_prompt,
+            max_tokens=800,
+            feature="gbp_post",
+            user=_user,
+        )
         return GbpPostWriteResponse(
             summary=data.get("summary", ""),
             callToAction=data.get("callToAction", "LEARN_MORE"),
             variants=[str(v) for v in data.get("variants", [])[:3]],
+            contextUsed=ctx_used,
         )
     except AIServiceError as exc:
         raise _ai_http_error(exc) from exc
@@ -1330,7 +1452,6 @@ async def optimize_ads(
 ) -> AdsOptimizeResponse:
     """Flag weak ad sets and propose budget shifts — writes pending insights for approval."""
     from app.models.common import utc_now
-    from app.services.context import format_client_context, get_client_doc
 
     client_oid = parse_object_id(payload.client_id, "clientId")
     ad_sets = await db.ad_sets.find({"clientId": client_oid}).sort("roas", 1).to_list(50)
@@ -1340,10 +1461,12 @@ async def optimize_ads(
     }
 
     if not ad_sets:
+        pkg = await prepare_client_ai(db, payload.client_id)
         return AdsOptimizeResponse(
             summary="No ad sets synced yet. Run ads sync first.",
             proposals=[],
             insightIds=[],
+            contextUsed=pkg.context_used,
         )
 
     lines = []
@@ -1355,29 +1478,25 @@ async def optimize_ads(
             f"CPA=₹{s.get('cpa',0):,.0f} | status={s.get('status')} | id={s['_id']}"
         )
 
-    try:
-        client = await get_client_doc(db, payload.client_id)
-        client_ctx = format_client_context(client)
-    except HTTPException:
-        client_ctx = ""
-
-    prompt = (
-        f"You are Novaro paid media optimizer for Indian SMB clients.\n\n{client_ctx}\n\n"
+    user_prompt = (
         f"Focus metric: {payload.focus}\n\nAd sets (worst ROAS first):\n"
         + "\n".join(lines)
-        + "\n\nIdentify weak ad sets and propose 2-4 specific optimizations. "
-        "Return ONLY valid JSON:\n"
-        '{"summary":"2 sentences","proposals":[\n'
-        '  {"kind":"pause|budget|shift|scale","targetType":"ad_set|campaign",'
-        '"targetId":"<mongo id from list>","text":"human readable recommendation",'
-        '"payload":{"dailyBudget":1200,"reduceAdSetId":"...","increaseAdSetId":"...",'
-        '"increaseDailyBudget":1800}}\n'
-        "]}\n"
-        "Use exact targetId values from the list. Never propose auto-execution."
+        + "\n\nPropose 2-4 optimizations aligned with client goals and services. Return JSON:\n"
+        '{"summary":"2 sentences","proposals":[{"kind":"pause","targetType":"ad_set",'
+        '"targetId":"<id>","text":"...","payload":{}}]}\n'
+        "Use exact targetId from list. Never propose auto-execution."
     )
 
     try:
-        data = await generate_json(prompt, max_tokens=1500)
+        data, ctx_used = await client_aware_json(
+            db,
+            payload.client_id,
+            ROLE_ADS,
+            user_prompt,
+            max_tokens=1500,
+            feature="ads_optimize",
+            user=_user,
+        )
         summary = data.get("summary", "")
         proposals_raw = data.get("proposals", [])[:4]
         proposals = [AdsOptimizeProposal.model_validate(p) for p in proposals_raw]
@@ -1411,6 +1530,7 @@ async def optimize_ads(
         summary=summary,
         proposals=proposals,
         insightIds=insight_ids,
+        contextUsed=ctx_used,
     )
 
 
@@ -1422,10 +1542,9 @@ async def monthly_performance_summary(
 ) -> MonthlySummaryResponse:
     """Summarize this month's performance for client-facing reports."""
     from app.services.attribution import compute_attribution
-    from app.services.context import format_client_context, get_client_doc, summarize_client_metrics
+    from app.services.context import get_client_context
 
-    client = await get_client_doc(db, payload.client_id)
-    metrics_summary = await summarize_client_metrics(db, payload.client_id, days=30)
+    kb = await get_client_context(db, payload.client_id, metrics_days=30)
     days_map = {"7d": 7, "30d": 30, "90d": 90, "6m": 180}
     attribution = await compute_attribution(
         db, payload.client_id, model="linear", days=days_map.get(payload.range, 30)  # type: ignore[arg-type]
@@ -1437,8 +1556,7 @@ async def monthly_performance_summary(
 
     prompt = (
         f"Write a client-facing monthly performance summary for a marketing agency report.\n\n"
-        f"Client:\n{format_client_context(client)}\n\n"
-        f"Metrics (last {payload.range}):\n{metrics_summary}\n\n"
+        f"Client knowledge base:\n{kb}\n\n"
         f"Attribution (linear):\n{attr_lines or 'No attribution data'}\n\n"
         "Return ONLY valid JSON:\n"
         '{"summary":"3-4 sentence executive summary for the client",'
@@ -1448,7 +1566,9 @@ async def monthly_performance_summary(
     )
 
     try:
-        data = await generate_json(prompt, max_tokens=1200)
+        data = await generate_json(
+            prompt, max_tokens=1200, **_cascade_ctx(db, _user, payload.client_id, "report_summary")
+        )
         return MonthlySummaryResponse(
             summary=data.get("summary", ""),
             highlights=[str(h) for h in data.get("highlights", [])[:5]],
@@ -1469,8 +1589,7 @@ async def draft_review_reply(
     review = await get_doc_or_404(db.reviews, payload.review_id)
     client_ctx = ""
     try:
-        client = await get_client_doc(db, payload.client_id)
-        client_ctx = format_client_context(client)
+        client_ctx = await get_client_context(db, payload.client_id)
     except HTTPException:
         client_ctx = ""
 
@@ -1485,8 +1604,272 @@ async def draft_review_reply(
         'Return JSON only: {"reply":"..."}'
     )
     try:
-        data = await generate_json(prompt, max_tokens=400)
+        data = await generate_json(
+            prompt, max_tokens=400, **_cascade_ctx(db, _user, payload.client_id, "review_draft")
+        )
         return ReviewReplyDraftResponse(reply=data.get("reply", "Thank you for your feedback!"))
     except AIServiceError as exc:
         raise _ai_http_error(exc) from exc
+
+
+# ── Translation / localization ──
+
+
+@router.post("/translate", response_model=TranslateResponse)
+async def translate_text(
+    payload: TranslateRequest,
+    user: dict = Depends(require_role("member")),
+    db: AsyncIOMotorDatabase = Depends(get_db),
+) -> TranslateResponse:
+    from app.services.ai_translate import translate_content, SUPPORTED_LANGS
+
+    if payload.target_lang not in SUPPORTED_LANGS:
+        raise HTTPException(status_code=400, detail=f"Unsupported target language: {payload.target_lang}")
+    translated, trace = await translate_content(
+        db,
+        text=payload.text,
+        source_lang=payload.source_lang,
+        target_lang=payload.target_lang,
+        client_id=payload.client_id,
+        team_id=user["teamId"],
+        user_id=user.get("_id"),
+        claude_check=payload.claude_check,
+    )
+    return TranslateResponse(
+        translated=translated,
+        sourceLang=payload.source_lang,
+        targetLang=payload.target_lang,
+        trace=trace,
+    )
+
+
+# ── Speech-to-text ──
+
+
+@router.post("/transcribe", response_model=TranscribeResponse)
+async def transcribe_voice(
+    client_id: str = Query(..., alias="clientId"),
+    contact_id: str | None = Query(None, alias="contactId"),
+    file: UploadFile = File(...),
+    user: dict = Depends(require_role("member")),
+    db: AsyncIOMotorDatabase = Depends(get_db),
+) -> TranscribeResponse:
+    from app.services.ai_transcribe import transcribe_audio
+    from app.services.ai_data_query import summarize_transcript_to_activity
+    from app.services.audit import log_audit
+
+    content = await file.read()
+    if len(content) > 25 * 1024 * 1024:
+        raise HTTPException(status_code=400, detail="Audio too large (max 25MB)")
+    result = await transcribe_audio(
+        content,
+        filename=file.filename or "audio.webm",
+        mime_type=file.content_type or "audio/webm",
+    )
+    activity: dict = {}
+    summary = ""
+    trace: dict = {}
+    if contact_id and result.get("text"):
+        activity = await summarize_transcript_to_activity(
+            db,
+            client_id=client_id,
+            contact_id=contact_id,
+            transcript=result["text"],
+            team_id=user["teamId"],
+            user_id=user.get("_id"),
+        )
+        summary = activity.get("summary", "")
+        trace = activity.get("trace", {})
+        await db.activities.insert_one(
+            {
+                "clientId": parse_object_id(client_id),
+                "contactId": parse_object_id(contact_id),
+                "type": "call",
+                "body": summary or result["text"][:500],
+                "meta": {"transcript": result["text"][:2000], "provider": result.get("provider")},
+                "at": utc_now(),
+            }
+        )
+    await log_audit(
+        db, user=user, action="create", resource="transcribe",
+        resource_id=contact_id or client_id, client_id=client_id,
+    )
+    return TranscribeResponse(
+        text=result.get("text", ""),
+        language=result.get("language", "en"),
+        provider=result.get("provider", ""),
+        summary=summary,
+        activity=activity,
+        trace=trace,
+    )
+
+
+# ── Smart search / ask-your-data ──
+
+
+@router.post("/query-data", response_model=DataQueryResponse)
+async def query_client_data(
+    payload: DataQueryRequest,
+    user: dict = Depends(require_role("member")),
+    db: AsyncIOMotorDatabase = Depends(get_db),
+) -> DataQueryResponse:
+    from app.services.ai_data_query import answer_data_query
+
+    pkg = await prepare_client_ai(db, payload.client_id)
+    answer, trace = await answer_data_query(
+        db,
+        client_id=payload.client_id,
+        question=payload.question,
+        team_id=user["teamId"],
+        user_id=user.get("_id"),
+    )
+    return DataQueryResponse(
+        answer=answer,
+        trace=trace,
+        contextUsed=pkg.context_used if pkg.client_id else None,
+    )
+
+
+# ── Free-only utility helpers ──
+
+
+@router.post("/assets/alt-text", response_model=AltTextResponse)
+async def generate_alt_text(
+    payload: AltTextRequest,
+    user: dict = Depends(require_role("member")),
+    db: AsyncIOMotorDatabase = Depends(get_db),
+) -> AltTextResponse:
+    desc = payload.description
+    if payload.asset_id:
+        asset = await get_doc_or_404(db.assets, payload.asset_id)
+        desc = asset.get("visionDescription") or asset.get("name", "")
+    prompt = (
+        f"Image context: {desc}\n\n"
+        'Return JSON: {"altText":"accessible alt under 125 chars","tags":["tag1","tag2"]}'
+    )
+    data = await generate_json(
+        prompt, max_tokens=200, **_cascade_ctx(db, user, payload.client_id, "alt_text")
+    )
+    return AltTextResponse(
+        altText=data.get("altText", data.get("alt_text", desc[:125])),
+        tags=[str(t) for t in (data.get("tags") or [])[:8]],
+    )
+
+
+@router.post("/tags/suggest", response_model=TagSuggestResponse)
+async def suggest_tags(
+    payload: TagSuggestRequest,
+    user: dict = Depends(require_role("member")),
+    db: AsyncIOMotorDatabase = Depends(get_db),
+) -> TagSuggestResponse:
+    prompt = (
+        f"Content: {payload.content}\nContext: {payload.context}\n\n"
+        'Return JSON: {"tags":["tag1","tag2","tag3"]}'
+    )
+    data = await generate_json(
+        prompt, max_tokens=200, **_cascade_ctx(db, user, payload.client_id, "tag_suggest")
+    )
+    return TagSuggestResponse(tags=[str(t) for t in (data.get("tags") or [])[:10]])
+
+
+@router.post("/messaging/sentiment", response_model=SentimentResponse)
+async def inbox_sentiment(
+    payload: SentimentRequest,
+    user: dict = Depends(require_role("member")),
+    db: AsyncIOMotorDatabase = Depends(get_db),
+) -> SentimentResponse:
+    prompt = (
+        f"Message: {payload.text}\n\n"
+        'Return JSON: {"sentiment":"positive|neutral|negative","score":0.0,"summary":"one line"}'
+    )
+    data = await generate_json(
+        prompt, max_tokens=150, **_cascade_ctx(db, user, payload.client_id, "inbox_sentiment")
+    )
+    return SentimentResponse(
+        sentiment=data.get("sentiment", "neutral"),
+        score=float(data.get("score", 0)),
+        summary=data.get("summary", ""),
+    )
+
+
+@router.post("/reviews/sentiment", response_model=SentimentResponse)
+async def review_sentiment(
+    payload: SentimentRequest,
+    user: dict = Depends(require_role("member")),
+    db: AsyncIOMotorDatabase = Depends(get_db),
+) -> SentimentResponse:
+    prompt = (
+        f"Review: {payload.text}\n\n"
+        'Return JSON: {"sentiment":"positive|neutral|negative","score":0.0,"summary":"one line"}'
+    )
+    data = await generate_json(
+        prompt, max_tokens=150, **_cascade_ctx(db, user, payload.client_id, "review_sentiment")
+    )
+    return SentimentResponse(
+        sentiment=data.get("sentiment", "neutral"),
+        score=float(data.get("score", 0)),
+        summary=data.get("summary", ""),
+    )
+
+
+@router.post("/messaging/intent", response_model=IntentResponse)
+async def detect_intent(
+    payload: IntentRequest,
+    user: dict = Depends(require_role("member")),
+    db: AsyncIOMotorDatabase = Depends(get_db),
+) -> IntentResponse:
+    prompt = (
+        f"Channel: {payload.channel}\nMessage: {payload.text}\n\n"
+        'Return JSON: {"intent":"inquiry|complaint|booking|pricing|other",'
+        '"confidence":0.9,"suggestedAction":"..."}'
+    )
+    data = await generate_json(
+        prompt, max_tokens=200, **_cascade_ctx(db, user, payload.client_id, "intent_detection")
+    )
+    return IntentResponse(
+        intent=data.get("intent", "other"),
+        confidence=float(data.get("confidence", 0)),
+        suggestedAction=data.get("suggestedAction", data.get("suggested_action", "")),
+    )
+
+
+@router.post("/extract", response_model=ExtractResponse)
+async def extract_structured_data(
+    payload: ExtractRequest,
+    user: dict = Depends(require_role("member")),
+    db: AsyncIOMotorDatabase = Depends(get_db),
+) -> ExtractResponse:
+    hint = payload.schema_hint or "name, email, phone, company, budget, message"
+    prompt = (
+        f"Extract structured fields from:\n{payload.text}\n\n"
+        f"Fields: {hint}\nReturn JSON object with extracted fields only."
+    )
+    data = await generate_json(
+        prompt, max_tokens=400, **_cascade_ctx(db, user, payload.client_id, "data_extraction")
+    )
+    return ExtractResponse(fields=data if isinstance(data, dict) else {})
+
+
+@router.post("/crm/lead-score-rationale", response_model=LeadScoreRationaleResponse)
+async def lead_score_rationale(
+    payload: LeadScoreRationaleRequest,
+    user: dict = Depends(require_role("member")),
+    db: AsyncIOMotorDatabase = Depends(get_db),
+) -> LeadScoreRationaleResponse:
+    contact = await get_doc_or_404(db.contacts, payload.contact_id)
+    prompt = (
+        f"Contact: {contact.get('name')}\nScore: {contact.get('score', 0)}\n"
+        f"Stage: {contact.get('lifecycleStage')}\nTags: {contact.get('tags', [])}\n"
+        f"Source: {contact.get('source', '')}\n\n"
+        'Return JSON: {"rationale":"why this score","factors":["factor1","factor2"]}'
+    )
+    data, _ = await client_aware_json(
+        db, payload.client_id, ROLE_CRM, prompt, max_tokens=400,
+        feature="lead_score_rationale", user=user,
+    )
+    factors = data.get("factors", [])
+    return LeadScoreRationaleResponse(
+        rationale=data.get("rationale", ""),
+        factors=[str(f) for f in factors[:6]],
+    )
 

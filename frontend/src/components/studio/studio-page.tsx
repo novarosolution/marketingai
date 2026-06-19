@@ -11,14 +11,16 @@ import type {
   FolderSummary,
   Paginated,
   StudioGenerateResponse,
+  StudioImageGenerateResponse,
 } from "@/lib/types";
 import { Panel } from "@/components/ui/panel";
+import { ContextUsedExpander } from "@/components/ai/context-used-expander";
 import { Btn } from "@/components/ui/btn";
 import { EmptyState } from "@/components/ui/empty-state";
 import { PanelSkeleton } from "@/components/ui/skeleton";
 import { cn } from "@/lib/cn";
 
-const TABS = ["Library", "Brand Kit", "Content Studio"] as const;
+const TABS = ["Library", "Brand Kit", "Content Studio", "AI Images"] as const;
 const STUDIO_KINDS = [
   { id: "caption", label: "Captions", endpoint: "/ai/studio/caption", placeholder: "Post topic or product…" },
   { id: "ad_copy", label: "Ad copy", endpoint: "/ai/studio/ad-copy", placeholder: "Offer or campaign goal…" },
@@ -43,6 +45,9 @@ export function StudioPage() {
   const [studioTopic, setStudioTopic] = useState("");
   const [studioContext, setStudioContext] = useState("");
   const [studioOutput, setStudioOutput] = useState<StudioGenerateResponse | null>(null);
+  const [imageBrief, setImageBrief] = useState("");
+  const [imageResult, setImageResult] = useState<StudioImageGenerateResponse | null>(null);
+  const [imageError, setImageError] = useState("");
 
   const { data: folders } = useQuery({
     queryKey: ["asset-folders", clientId],
@@ -106,6 +111,33 @@ export function StudioPage() {
       queryClient.invalidateQueries({ queryKey: ["brand-kit", clientId] });
     },
     onError: (e) => toast(getErrorMessage(e), "error"),
+  });
+
+  const imageMutation = useMutation({
+    mutationFn: async () => {
+      const { data } = await api.post<StudioImageGenerateResponse>("/ai/studio/generate-image", {
+        clientId,
+        brief: imageBrief,
+        width: 1024,
+        height: 1024,
+      });
+      return data;
+    },
+    onSuccess: (data) => {
+      setImageResult(data);
+      setImageError("");
+      toast(`Image ready via ${data.imageProvider}`, "success");
+      queryClient.invalidateQueries({ queryKey: ["assets", clientId] });
+      queryClient.invalidateQueries({ queryKey: ["asset-folders", clientId] });
+      setTab("Library");
+      setFolder("ai-generated");
+    },
+    onError: (e) => {
+      const msg = getErrorMessage(e);
+      setImageError(msg);
+      setImageResult(null);
+      toast(msg, "error");
+    },
   });
 
   const studioMutation = useMutation({
@@ -343,6 +375,90 @@ export function StudioPage() {
         </Panel>
       )}
 
+      {tab === "AI Images" && (
+        <div className="grid gap-4 lg:grid-cols-2">
+          <Panel className="space-y-3 p-4" data-testid="studio-image-panel">
+            <p className="text-xs text-text-muted">
+              Uses your client brand profile for prompt + caption. Tries Bedrock Titan first, then
+              Pollinations (free), then Hugging Face / Cloudflare.
+            </p>
+            <textarea
+              value={imageBrief}
+              onChange={(e) => setImageBrief(e.target.value)}
+              rows={4}
+              placeholder="Describe the image — e.g. Ayurvedic wellness clinic Instagram post, warm tones, doctor with herbs…"
+              className="w-full rounded-card border border-border-hairline bg-navy-base/40 px-3 py-2 text-sm"
+              data-testid="studio-image-brief"
+            />
+            <Btn
+              onClick={() => imageMutation.mutate()}
+              disabled={imageMutation.isPending || !imageBrief.trim()}
+              data-testid="studio-image-generate"
+            >
+              {imageMutation.isPending ? "Generating image…" : "Generate image"}
+            </Btn>
+            {imageError ? (
+              <div
+                className="rounded-card border border-status-red/40 bg-status-red/10 p-3 text-sm text-status-red"
+                role="alert"
+                data-testid="studio-image-error"
+              >
+                {imageError}
+              </div>
+            ) : null}
+          </Panel>
+          <Panel className="p-4">
+            <h3 className="font-heading text-sm font-semibold">Preview</h3>
+            {!imageResult && !imageMutation.isPending ? (
+              <p className="mt-4 text-sm text-text-muted">Generated images appear here with provider info.</p>
+            ) : imageMutation.isPending ? (
+              <div className="mt-4 flex h-64 items-center justify-center rounded-card bg-navy-deep/50">
+                <p className="animate-pulse text-sm text-text-muted">Rendering… (up to 2 min)</p>
+              </div>
+            ) : imageResult ? (
+              <div className="mt-3 space-y-3" data-testid="studio-image-result">
+                <div className="overflow-hidden rounded-card border border-border-hairline">
+                  {/* eslint-disable-next-line @next/next/no-img-element */}
+                  <img
+                    src={imageResult.url}
+                    alt={imageResult.altText || imageResult.caption || "AI generated"}
+                    className="w-full object-cover"
+                  />
+                </div>
+                <p className="text-xs text-accent-cyan">
+                  Rendered by <strong>{imageResult.imageProvider}</strong>
+                  {imageResult.providerAttempts?.length ? (
+                    <span className="text-text-muted">
+                      {" "}
+                      (after {imageResult.providerAttempts.filter((a) => !a.ok).length} fallback
+                      {imageResult.providerAttempts.filter((a) => !a.ok).length === 1 ? "" : "s"})
+                    </span>
+                  ) : null}
+                </p>
+                {imageResult.providerAttempts?.some((a) => !a.ok) ? (
+                  <ul className="space-y-1 text-[11px] text-text-muted">
+                    {imageResult.providerAttempts
+                      .filter((a) => !a.ok)
+                      .map((a) => (
+                        <li key={a.provider}>
+                          {a.provider}: {a.error || "skipped"}
+                        </li>
+                      ))}
+                  </ul>
+                ) : null}
+                {imageResult.caption ? (
+                  <p className="text-sm whitespace-pre-wrap">{imageResult.caption}</p>
+                ) : null}
+                {imageResult.altText ? (
+                  <p className="text-xs text-text-muted">Alt: {imageResult.altText}</p>
+                ) : null}
+                <ContextUsedExpander contextUsed={imageResult.contextUsed} />
+              </div>
+            ) : null}
+          </Panel>
+        </div>
+      )}
+
       {tab === "Content Studio" && (
         <div className="grid gap-4 lg:grid-cols-2">
           <Panel className="space-y-3 p-4">
@@ -408,6 +524,7 @@ export function StudioPage() {
                     <p className="whitespace-pre-wrap">{v}</p>
                   </div>
                 ))}
+                <ContextUsedExpander contextUsed={studioOutput.contextUsed} />
               </div>
             )}
           </Panel>

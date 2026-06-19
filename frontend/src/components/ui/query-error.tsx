@@ -1,29 +1,27 @@
-import { Btn } from "@/components/ui/btn";
+"use client";
+
 import { cn } from "@/lib/cn";
+import { ErrorState } from "@/components/ui/error-state";
 
 export function QueryError({
-  message = "Something went wrong loading data.",
+  message,
+  title,
+  description,
   onRetry,
   className,
 }: {
   message?: string;
+  title?: string;
+  description?: string;
   onRetry?: () => void;
   className?: string;
 }) {
   return (
-    <div
-      className={cn(
-        "flex flex-col items-center justify-center rounded-card border border-status-red/30 bg-status-red/5 px-4 py-8 text-center",
-        className
-      )}
-      role="alert"
-    >
-      <p className="text-sm text-status-red">{message}</p>
-      {onRetry && (
-        <Btn variant="ghost" className="mt-3 text-xs" onClick={onRetry}>
-          Try again
-        </Btn>
-      )}
-    </div>
+    <ErrorState
+      className={cn(className)}
+      title={title ?? "Couldn't load data"}
+      description={description ?? message ?? "Something went wrong while fetching. Check your connection and try again."}
+      onRetry={onRetry}
+    />
   );
 }

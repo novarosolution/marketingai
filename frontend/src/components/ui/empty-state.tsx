@@ -52,8 +52,8 @@ export function EmptyState({
       )}
     >
       <div className="mb-4 text-accent-cyan/60">{ICONS[icon]}</div>
-      <p className="font-heading text-lg font-semibold text-text-primary">{title}</p>
-      <p className="mt-2 max-w-md text-sm text-text-muted">{description}</p>
+      <p className="type-h3 text-text-primary">{title}</p>
+      <p className="mt-2 max-w-md type-body text-text-muted">{description}</p>
       {action && <div className="mt-6">{action}</div>}
     </div>
   );

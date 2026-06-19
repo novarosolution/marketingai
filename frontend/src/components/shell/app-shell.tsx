@@ -17,6 +17,14 @@ const PAGE_META: Record<string, { title: string; subtitle: string }> = {
     title: "Agency Overview",
     subtitle: "Roll-up spend, leads, MRR, and health scores across all clients",
   },
+  "/founder": {
+    title: "Founder Command Center",
+    subtitle: "Operational health — deals, invoices, approvals, and activity across all clients",
+  },
+  "/founder/readiness": {
+    title: "Setup & Readiness",
+    subtitle: "Live checklist of what's missing before full production launch",
+  },
   "/strategist": {
     title: "AI Strategist",
     subtitle: "Chat with Novaro Strategist for plans and recommendations",
@@ -109,6 +117,10 @@ const PAGE_META: Record<string, { title: string; subtitle: string }> = {
     title: "Clients",
     subtitle: "Client profiles, integrations, and brand notes",
   },
+  "/clients/profile": {
+    title: "Client Knowledge Base",
+    subtitle: "Brand profile, visuals, and context that powers every AI feature",
+  },
   "/billing": {
     title: "Billing",
     subtitle: "Agency plan, usage limits, and per-client consumption",
@@ -130,16 +142,18 @@ export function AppShell({ children }: { children: React.ReactNode }) {
     <CommandPaletteProvider>
     <div className="relative min-h-screen bg-navy-deep">
       <div
-        className="pointer-events-none fixed left-0 top-0 z-chrome hidden h-full w-60 overflow-hidden md:block"
+        className="pointer-events-none fixed left-0 top-0 z-chrome hidden h-full w-[var(--sidebar-width)] overflow-hidden md:block"
         aria-hidden
       >
         <ParticleBackground />
       </div>
       <Sidebar />
-      <div className="relative z-10 ml-0 flex min-h-screen flex-col bg-navy-deep pb-[calc(4rem+env(safe-area-inset-bottom))] md:ml-60 md:pb-0">
+      <div className="relative z-10 ml-0 flex min-h-screen flex-col bg-surface-bg pb-[calc(4rem+env(safe-area-inset-bottom))] md:ml-[var(--sidebar-width)] md:pb-0">
         <TopBar title={meta.title} subtitle={meta.subtitle} />
-        <main className="flex-1 p-4 sm:p-6 lg:p-8" id="main-content">
-          <PageTransition key={pathname}>{children}</PageTransition>
+        <main className="flex-1 py-[var(--page-padding-y)]" id="main-content">
+          <div className="page-content">
+            <PageTransition key={pathname}>{children}</PageTransition>
+          </div>
         </main>
       </div>
       <MobileNav />

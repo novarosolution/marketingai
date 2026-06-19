@@ -4,6 +4,7 @@ import { useMemo } from "react";
 import { Btn } from "@/components/ui/btn";
 import { Input, Select } from "@/components/ui/input";
 import { cn } from "@/lib/cn";
+import type { TableDensity } from "@/components/ui/table";
 
 export type ListFilter = {
   id: string;
@@ -16,6 +17,14 @@ export type ListFilter = {
 export type ListSortOption = {
   value: string;
   label: string;
+};
+
+export type ListViewMode = "list" | "grid" | "kanban";
+
+const VIEW_LABELS: Record<ListViewMode, string> = {
+  list: "List",
+  grid: "Grid",
+  kanban: "Board",
 };
 
 export function ListToolbar({
@@ -32,6 +41,10 @@ export function ListToolbar({
   onSaveView,
   bulkActions,
   selectedCount = 0,
+  viewMode,
+  onViewModeChange,
+  density,
+  onDensityChange,
   className,
   testId,
 }: {
@@ -48,6 +61,10 @@ export function ListToolbar({
   onSaveView?: () => void;
   bulkActions?: React.ReactNode;
   selectedCount?: number;
+  viewMode?: ListViewMode;
+  onViewModeChange?: (mode: ListViewMode) => void;
+  density?: TableDensity;
+  onDensityChange?: (density: TableDensity) => void;
   className?: string;
   testId?: string;
 }) {
@@ -62,7 +79,7 @@ export function ListToolbar({
   return (
     <div
       className={cn("space-y-3", className)}
-      data-testid={testId}
+      data-testid={testId ?? "list-toolbar"}
     >
       <div className="flex flex-col gap-3 lg:flex-row lg:flex-wrap lg:items-center">
         {onSearchChange !== undefined && (
@@ -126,13 +143,61 @@ export function ListToolbar({
             Save view
           </Btn>
         )}
+        {onViewModeChange && viewMode && (
+          <div
+            className="inline-flex rounded-full border border-border-hairline bg-navy-deep/60 p-0.5"
+            role="group"
+            aria-label="View mode"
+          >
+            {(Object.keys(VIEW_LABELS) as ListViewMode[]).map((mode) => (
+              <button
+                key={mode}
+                type="button"
+                onClick={() => onViewModeChange(mode)}
+                className={cn(
+                  "interactive rounded-full px-2.5 py-1 type-micro active:scale-100",
+                  viewMode === mode
+                    ? "bg-accent-royal/20 text-text-primary"
+                    : "text-text-muted hover:text-text-secondary"
+                )}
+                aria-pressed={viewMode === mode}
+              >
+                {VIEW_LABELS[mode]}
+              </button>
+            ))}
+          </div>
+        )}
+        {onDensityChange && density && (
+          <div
+            className="inline-flex rounded-full border border-border-hairline bg-navy-deep/60 p-0.5"
+            role="group"
+            aria-label="Table density"
+          >
+            {(["comfortable", "compact"] as TableDensity[]).map((d) => (
+              <button
+                key={d}
+                type="button"
+                onClick={() => onDensityChange(d)}
+                className={cn(
+                  "interactive rounded-full px-2.5 py-1 type-micro capitalize active:scale-100",
+                  density === d
+                    ? "bg-accent-royal/20 text-text-primary"
+                    : "text-text-muted hover:text-text-secondary"
+                )}
+                aria-pressed={density === d}
+              >
+                {d}
+              </button>
+            ))}
+          </div>
+        )}
       </div>
       {selectedCount > 0 && bulkActions && (
         <div
           className="flex flex-wrap items-center gap-2 rounded-card border border-accent-cyan/30 bg-accent-cyan/5 px-3 py-2"
           role="status"
         >
-          <span className="text-xs text-text-secondary">
+          <span className="type-caption text-text-secondary">
             {selectedCount} selected
           </span>
           {bulkActions}

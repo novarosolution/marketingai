@@ -6,6 +6,7 @@ export type BadgeVariant =
   | "success"
   | "warning"
   | "danger"
+  | "info"
   | "muted"
   | "live";
 
@@ -20,6 +21,8 @@ const VARIANTS: Record<BadgeVariant, string> = {
     "bg-status-amber/15 text-status-amber border-status-amber/30",
   danger:
     "bg-status-red/15 text-status-red border-status-red/30",
+  info:
+    "bg-status-info/15 text-status-info border-status-info/30",
   muted:
     "bg-navy-raised text-text-muted border-border-hairline",
   live:

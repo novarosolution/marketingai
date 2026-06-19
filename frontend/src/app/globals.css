@@ -2,32 +2,51 @@
 @tailwind components;
 @tailwind utilities;
 
+/*
+ * Premium Design Standard — Novaro AI
+ * Single source of truth for dark agency-premium UI tokens.
+ * Section pages inherit via shared kit; do not redefine per page.
+ */
+
 :root {
-  /* Surfaces */
+  /* ── Layered surfaces ── */
   --navy-deep: #060b18;
   --navy-base: #0b1426;
   --navy-raised: #101d35;
+  --navy-overlay: #152847;
   --background: var(--navy-deep);
   --foreground: #eef4ff;
 
-  /* Accent */
+  --surface-bg: var(--navy-deep);
+  --surface-card: var(--navy-base);
+  --surface-raised: var(--navy-raised);
+  --surface-overlay: rgba(21, 40, 71, 0.92);
+
+  /* ── Primary + accent ── */
   --accent-royal: #2a6bff;
   --accent-cyan: #22d3ff;
+  --accent-royal-muted: rgba(42, 107, 255, 0.15);
+  --accent-cyan-muted: rgba(34, 211, 255, 0.12);
 
-  /* Status */
+  /* ── Semantic status (WCAG AA on dark surfaces) ── */
   --status-green: #28e07a;
   --status-amber: #ffb43c;
   --status-red: #ff6b6b;
+  --status-info: #5b9cff;
 
-  /* Text tiers */
+  /* ── Text tiers (contrast-tested on --navy-deep / --navy-base) ── */
   --text-primary: #eef4ff;
   --text-secondary: #aec0de;
   --text-muted: #8fa3bc;
+  --text-disabled: #5c6f88;
 
-  /* Borders */
+  /* ── Borders + dividers ── */
   --border-hairline: rgba(140, 170, 220, 0.13);
+  --border-default: rgba(140, 170, 220, 0.18);
+  --border-strong: rgba(140, 170, 220, 0.28);
+  --divider: rgba(140, 170, 220, 0.1);
 
-  /* Spacing scale (4px base) */
+  /* ── Spacing scale (4px base) ── */
   --space-0: 0;
   --space-1: 0.25rem;
   --space-2: 0.5rem;
@@ -35,34 +54,85 @@
   --space-4: 1rem;
   --space-5: 1.25rem;
   --space-6: 1.5rem;
+  --space-7: 1.75rem;
   --space-8: 2rem;
   --space-10: 2.5rem;
   --space-12: 3rem;
+  --space-16: 4rem;
 
-  /* Radius scale */
+  /* ── Layout ── */
+  --page-max-width: 80rem;
+  --page-padding-x: clamp(1rem, 3vw, 2rem);
+  --page-padding-y: clamp(1rem, 2.5vw, 2rem);
+  --sidebar-width: 15rem;
+
+  /* ── Radius scale ── */
+  --radius-xs: 4px;
   --radius-sm: 6px;
   --radius-md: 12px;
   --radius-lg: 18px;
+  --radius-xl: 24px;
   --radius-full: 9999px;
 
-  /* Shadow / glow */
+  /* ── Elevation / shadow ── */
+  --shadow-1: 0 1px 2px rgba(0, 0, 0, 0.24);
+  --shadow-2: 0 4px 12px rgba(0, 0, 0, 0.28);
+  --shadow-3: 0 8px 24px rgba(0, 0, 0, 0.32);
+  --shadow-4: 0 16px 48px rgba(0, 0, 0, 0.36);
   --shadow-glow: 0 0 24px rgba(42, 107, 255, 0.15);
   --shadow-glow-lg: 0 0 40px rgba(42, 107, 255, 0.22);
   --shadow-glow-cyan: 0 0 32px rgba(34, 211, 255, 0.12);
   --shadow-panel: 0 0 24px rgba(42, 107, 255, 0.08);
 
-  /* Gradients */
+  /* ── Glass / blur ── */
+  --blur-glass: 16px;
+  --blur-overlay: 8px;
+  --glass-bg: rgba(11, 20, 38, 0.72);
+  --glass-border: rgba(140, 170, 220, 0.14);
+
+  /* ── Typography scale ── */
+  --font-display-size: 2rem;
+  --font-display-lh: 1.2;
+  --font-display-weight: 700;
+
+  --font-h1-size: 1.5rem;
+  --font-h1-lh: 1.25;
+  --font-h1-weight: 700;
+
+  --font-h2-size: 1.25rem;
+  --font-h2-lh: 1.3;
+  --font-h2-weight: 600;
+
+  --font-h3-size: 1.0625rem;
+  --font-h3-lh: 1.35;
+  --font-h3-weight: 600;
+
+  --font-body-size: 0.875rem;
+  --font-body-lh: 1.5;
+  --font-body-weight: 400;
+
+  --font-caption-size: 0.75rem;
+  --font-caption-lh: 1.45;
+  --font-caption-weight: 500;
+
+  --font-micro-size: 0.6875rem;
+  --font-micro-lh: 1.4;
+  --font-micro-weight: 500;
+
+  /* ── Gradients ── */
   --gradient-accent: linear-gradient(120deg, #22d3ff, #2a6bff);
   --gradient-danger: linear-gradient(120deg, #ff6b6b, #e04545);
 
-  /* Motion */
+  /* ── Motion ── */
+  --duration-instant: 80ms;
   --duration-fast: 150ms;
   --duration-normal: 200ms;
   --duration-slow: 350ms;
   --ease-out: cubic-bezier(0.22, 1, 0.36, 1);
+  --ease-in-out: cubic-bezier(0.4, 0, 0.2, 1);
   --ease-spring: cubic-bezier(0.34, 1.56, 0.64, 1);
 
-  /* Chart (mirrors TS palette for Recharts) */
+  /* ── Chart (mirrors TS palette for Recharts) ── */
   --chart-cyan: #22d3ff;
   --chart-royal: #2a6bff;
   --chart-green: #28e07a;
@@ -74,8 +144,10 @@
 
 body {
   color: var(--text-primary);
-  background: var(--navy-deep);
+  background: var(--surface-bg);
   font-family: var(--font-inter), sans-serif;
+  font-size: var(--font-body-size);
+  line-height: var(--font-body-lh);
   -webkit-font-smoothing: antialiased;
 }
 
@@ -105,7 +177,7 @@ body {
   width: auto;
   height: auto;
   padding: 0.75rem 1rem;
-  background: var(--navy-base);
+  background: var(--surface-card);
   border: 1px solid var(--accent-cyan);
   border-radius: var(--radius-sm);
   color: var(--text-primary);
@@ -113,20 +185,90 @@ body {
 }
 
 @layer components {
+  /* ── Typography utilities ── */
+  .type-display {
+    font-family: var(--font-space-grotesk), sans-serif;
+    font-size: var(--font-display-size);
+    line-height: var(--font-display-lh);
+    font-weight: var(--font-display-weight);
+    letter-spacing: -0.02em;
+  }
+
+  .type-h1 {
+    font-family: var(--font-space-grotesk), sans-serif;
+    font-size: var(--font-h1-size);
+    line-height: var(--font-h1-lh);
+    font-weight: var(--font-h1-weight);
+  }
+
+  .type-h2 {
+    font-family: var(--font-space-grotesk), sans-serif;
+    font-size: var(--font-h2-size);
+    line-height: var(--font-h2-lh);
+    font-weight: var(--font-h2-weight);
+  }
+
+  .type-h3 {
+    font-family: var(--font-space-grotesk), sans-serif;
+    font-size: var(--font-h3-size);
+    line-height: var(--font-h3-lh);
+    font-weight: var(--font-h3-weight);
+  }
+
+  .type-body {
+    font-size: var(--font-body-size);
+    line-height: var(--font-body-lh);
+    font-weight: var(--font-body-weight);
+  }
+
+  .type-caption {
+    font-size: var(--font-caption-size);
+    line-height: var(--font-caption-lh);
+    font-weight: var(--font-caption-weight);
+  }
+
+  .type-micro {
+    font-size: var(--font-micro-size);
+    line-height: var(--font-micro-lh);
+    font-weight: var(--font-micro-weight);
+    letter-spacing: 0.02em;
+  }
+
+  /* ── Surfaces ── */
   .glass-card {
     @apply rounded-card-lg border border-border-hairline bg-navy-base/60 backdrop-blur-md;
+    background: var(--glass-bg);
+    backdrop-filter: blur(var(--blur-glass));
     box-shadow: var(--shadow-panel);
   }
 
+  .glass-header {
+    background: var(--glass-bg);
+    backdrop-filter: blur(var(--blur-glass));
+    border-bottom: 1px solid var(--divider);
+  }
+
+  .glass-sidebar {
+    background: rgba(11, 20, 38, 0.9);
+    backdrop-filter: blur(var(--blur-glass));
+    border-right: 1px solid var(--divider);
+  }
+
+  .surface-card {
+    @apply rounded-card border border-border-hairline bg-navy-base/80;
+    box-shadow: var(--shadow-1);
+  }
+
   .surface-raised {
-    @apply rounded-card border border-border-hairline bg-navy-raised/80;
+    @apply rounded-card border border-border bg-navy-raised/80;
+    box-shadow: var(--shadow-2);
   }
 
   .text-gradient {
     @apply bg-accent-gradient bg-clip-text text-transparent;
   }
 
-  /* Interactive control base — buttons, tabs, icon buttons */
+  /* ── Interactive controls ── */
   .interactive {
     @apply transition-all duration-fast ease-out;
     @apply focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent-cyan focus-visible:ring-offset-2 focus-visible:ring-offset-navy-deep;
@@ -141,7 +283,41 @@ body {
     @apply disabled:pointer-events-none disabled:opacity-50;
   }
 
-  /* Skeleton shimmer */
+  /* ── Page layout ── */
+  .page-content {
+    width: 100%;
+    max-width: var(--page-max-width);
+    margin-inline: auto;
+    padding-inline: var(--page-padding-x);
+  }
+
+  .page-content-full {
+    width: 100%;
+    padding-inline: var(--page-padding-x);
+  }
+
+  /* ── Data table ── */
+  .table-sticky-head thead {
+    position: sticky;
+    top: 0;
+    z-index: 1;
+    background: var(--surface-card);
+    box-shadow: 0 1px 0 var(--divider);
+  }
+
+  .table-density-compact td,
+  .table-density-compact th {
+    padding-top: 0.375rem;
+    padding-bottom: 0.375rem;
+  }
+
+  .table-density-comfortable td,
+  .table-density-comfortable th {
+    padding-top: 0.75rem;
+    padding-bottom: 0.75rem;
+  }
+
+  /* ── Skeleton shimmer ── */
   .skeleton-shimmer {
     @apply rounded-card bg-navy-base/80;
     background-image: linear-gradient(
@@ -168,5 +344,9 @@ body {
   .skeleton-shimmer {
     animation: none;
     background-image: none;
+  }
+
+  .interactive {
+    @apply active:scale-100;
   }
 }

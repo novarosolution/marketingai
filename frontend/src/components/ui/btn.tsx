@@ -3,7 +3,7 @@
 import { cn } from "@/lib/cn";
 
 type BtnVariant = "primary" | "ghost" | "danger";
-type BtnSize = "sm" | "md";
+type BtnSize = "sm" | "md" | "lg";
 
 interface BtnProps extends React.ButtonHTMLAttributes<HTMLButtonElement> {
   variant?: BtnVariant;
@@ -13,8 +13,9 @@ interface BtnProps extends React.ButtonHTMLAttributes<HTMLButtonElement> {
 }
 
 const SIZE: Record<BtnSize, string> = {
-  sm: "px-3 py-1.5 text-xs rounded-sm",
-  md: "px-4 py-2 text-sm rounded-card",
+  sm: "px-3 py-1.5 type-micro rounded-sm",
+  md: "px-4 py-2 type-body rounded-card",
+  lg: "px-5 py-2.5 type-body rounded-card",
 };
 
 export function Btn({

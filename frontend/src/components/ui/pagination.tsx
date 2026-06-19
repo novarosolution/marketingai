@@ -23,7 +23,7 @@ export function Pagination({
   return (
     <nav
       aria-label="Pagination"
-      className={cn("flex flex-wrap items-center justify-between gap-3 text-xs", className)}
+      className={cn("flex flex-wrap items-center justify-between gap-3 type-caption", className)}
     >
       <p className="text-text-muted">
         {from}–{to} of {total}

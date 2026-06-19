@@ -85,19 +85,19 @@ export function Sidebar() {
 
   return (
     <aside
-      className="fixed left-0 top-0 z-30 hidden h-screen w-60 flex-col border-r border-border-hairline bg-navy-base/90 backdrop-blur-xl md:flex"
+      className="glass-sidebar fixed left-0 top-0 z-sidebar hidden h-screen w-[var(--sidebar-width)] flex-col md:flex"
       aria-label="Main navigation"
     >
-      <div className="border-b border-border-hairline px-4 py-5">
-        <p className="font-heading text-lg font-bold leading-tight text-gradient">
+      <div className="border-b border-divider px-4 py-5">
+        <p className="type-h2 font-bold leading-tight text-gradient">
           {branding.productName}
         </p>
-        <p className="mt-0.5 text-[10px] font-semibold uppercase tracking-[0.2em] text-text-muted">
+        <p className="mt-0.5 type-micro font-semibold uppercase tracking-[0.2em] text-text-muted">
           Command Center
         </p>
       </div>
 
-      <div className="border-b border-border-hairline px-3 py-2">
+      <div className="border-b border-divider px-3 py-2">
         <label className="relative block">
           <span className="sr-only">Search modules</span>
           <NavIcon

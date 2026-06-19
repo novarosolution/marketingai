@@ -1,0 +1,47 @@
+# ── Secrets (never commit) ───────────────────────────────────────────────────
+.env
+.env.local
+.env.*.local
+!.env.example
+SECRETS.md
+*.pem
+*.key
+credentials.json
+secrets/
+
+# ── Python ───────────────────────────────────────────────────────────────────
+__pycache__/
+*.py[cod]
+*.egg-info/
+.venv/
+venv/
+.pytest_cache/
+.mypy_cache/
+.ruff_cache/
+htmlcov/
+.coverage
+*.cover
+
+# ── Node / Next.js ─────────────────────────────────────────────────────────────
+node_modules/
+.next/
+out/
+*.tsbuildinfo
+next-env.d.ts
+.vercel
+
+# ── OS / IDE ───────────────────────────────────────────────────────────────────
+.DS_Store
+*.swp
+.idea/
+.vscode/
+*.log
+
+# ── Playwright ─────────────────────────────────────────────────────────────────
+frontend/test-results/
+frontend/playwright-report/
+frontend/blob-report/
+frontend/playwright/.cache/
+
+# ── Backups (wipe script) ──────────────────────────────────────────────────────
+backups/

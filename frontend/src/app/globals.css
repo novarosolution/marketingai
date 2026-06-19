@@ -1,0 +1,172 @@
+@tailwind base;
+@tailwind components;
+@tailwind utilities;
+
+:root {
+  /* Surfaces */
+  --navy-deep: #060b18;
+  --navy-base: #0b1426;
+  --navy-raised: #101d35;
+  --background: var(--navy-deep);
+  --foreground: #eef4ff;
+
+  /* Accent */
+  --accent-royal: #2a6bff;
+  --accent-cyan: #22d3ff;
+
+  /* Status */
+  --status-green: #28e07a;
+  --status-amber: #ffb43c;
+  --status-red: #ff6b6b;
+
+  /* Text tiers */
+  --text-primary: #eef4ff;
+  --text-secondary: #aec0de;
+  --text-muted: #8fa3bc;
+
+  /* Borders */
+  --border-hairline: rgba(140, 170, 220, 0.13);
+
+  /* Spacing scale (4px base) */
+  --space-0: 0;
+  --space-1: 0.25rem;
+  --space-2: 0.5rem;
+  --space-3: 0.75rem;
+  --space-4: 1rem;
+  --space-5: 1.25rem;
+  --space-6: 1.5rem;
+  --space-8: 2rem;
+  --space-10: 2.5rem;
+  --space-12: 3rem;
+
+  /* Radius scale */
+  --radius-sm: 6px;
+  --radius-md: 12px;
+  --radius-lg: 18px;
+  --radius-full: 9999px;
+
+  /* Shadow / glow */
+  --shadow-glow: 0 0 24px rgba(42, 107, 255, 0.15);
+  --shadow-glow-lg: 0 0 40px rgba(42, 107, 255, 0.22);
+  --shadow-glow-cyan: 0 0 32px rgba(34, 211, 255, 0.12);
+  --shadow-panel: 0 0 24px rgba(42, 107, 255, 0.08);
+
+  /* Gradients */
+  --gradient-accent: linear-gradient(120deg, #22d3ff, #2a6bff);
+  --gradient-danger: linear-gradient(120deg, #ff6b6b, #e04545);
+
+  /* Motion */
+  --duration-fast: 150ms;
+  --duration-normal: 200ms;
+  --duration-slow: 350ms;
+  --ease-out: cubic-bezier(0.22, 1, 0.36, 1);
+  --ease-spring: cubic-bezier(0.34, 1.56, 0.64, 1);
+
+  /* Chart (mirrors TS palette for Recharts) */
+  --chart-cyan: #22d3ff;
+  --chart-royal: #2a6bff;
+  --chart-green: #28e07a;
+  --chart-amber: #ffb43c;
+  --chart-red: #ff6b6b;
+  --chart-grid: rgba(140, 170, 220, 0.08);
+  --chart-axis: #75889f;
+}
+
+body {
+  color: var(--text-primary);
+  background: var(--navy-deep);
+  font-family: var(--font-inter), sans-serif;
+  -webkit-font-smoothing: antialiased;
+}
+
+:focus-visible {
+  outline: 2px solid var(--accent-cyan);
+  outline-offset: 2px;
+}
+
+:focus:not(:focus-visible) {
+  outline: none;
+}
+
+.skip-link {
+  position: absolute;
+  left: -9999px;
+  top: auto;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+}
+
+.skip-link:focus {
+  position: fixed;
+  left: 1rem;
+  top: 1rem;
+  z-index: 200;
+  width: auto;
+  height: auto;
+  padding: 0.75rem 1rem;
+  background: var(--navy-base);
+  border: 1px solid var(--accent-cyan);
+  border-radius: var(--radius-sm);
+  color: var(--text-primary);
+  font-size: 0.875rem;
+}
+
+@layer components {
+  .glass-card {
+    @apply rounded-card-lg border border-border-hairline bg-navy-base/60 backdrop-blur-md;
+    box-shadow: var(--shadow-panel);
+  }
+
+  .surface-raised {
+    @apply rounded-card border border-border-hairline bg-navy-raised/80;
+  }
+
+  .text-gradient {
+    @apply bg-accent-gradient bg-clip-text text-transparent;
+  }
+
+  /* Interactive control base — buttons, tabs, icon buttons */
+  .interactive {
+    @apply transition-all duration-fast ease-out;
+    @apply focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent-cyan focus-visible:ring-offset-2 focus-visible:ring-offset-navy-deep;
+    @apply disabled:pointer-events-none disabled:opacity-50 disabled:cursor-not-allowed;
+    @apply active:scale-[0.98];
+  }
+
+  .interactive-subtle {
+    @apply transition-colors duration-fast ease-out;
+    @apply hover:text-text-primary;
+    @apply focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent-cyan focus-visible:ring-offset-2 focus-visible:ring-offset-navy-deep;
+    @apply disabled:pointer-events-none disabled:opacity-50;
+  }
+
+  /* Skeleton shimmer */
+  .skeleton-shimmer {
+    @apply rounded-card bg-navy-base/80;
+    background-image: linear-gradient(
+      90deg,
+      rgba(11, 20, 38, 0.8) 0%,
+      rgba(42, 107, 255, 0.12) 50%,
+      rgba(11, 20, 38, 0.8) 100%
+    );
+    background-size: 200% 100%;
+    animation: shimmer 1.8s ease-in-out infinite;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  *,
+  *::before,
+  *::after {
+    animation-duration: 0.01ms !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: 0.01ms !important;
+    scroll-behavior: auto !important;
+  }
+
+  .skeleton-shimmer {
+    animation: none;
+    background-image: none;
+  }
+}

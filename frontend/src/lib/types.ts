@@ -1,0 +1,1400 @@
+export type RangeKey = "7d" | "30d" | "90d" | "6m";
+
+export interface Paginated<T> {
+  items: T[];
+  total: number;
+  page: number;
+  pageSize: number;
+  pages: number;
+}
+
+export interface Client {
+  _id: string;
+  name: string;
+  industry: string;
+  type: "service" | "product";
+  status: "active" | "onboarding" | "paused";
+  brandNotes?: string;
+  subAccountId?: string;
+  teamId?: string;
+  clonedFromId?: string;
+  contact?: { email: string; phone: string; whatsapp: string };
+}
+
+export interface SubAccountBranding {
+  brandName: string;
+  logoUrl: string;
+  accentColor: string;
+  secondaryColor: string;
+}
+
+export interface UsageLimits {
+  maxClients: number;
+  maxWorkflows: number;
+  maxFunnels: number;
+  maxAiCallsMonthly: number;
+}
+
+export interface UsageSnapshot {
+  clients: number;
+  workflows: number;
+  funnels: number;
+  aiCallsMonth: number;
+}
+
+export interface SubAccount {
+  _id: string;
+  teamId: string;
+  name: string;
+  slug: string;
+  status: "active" | "paused" | "trial";
+  branding: SubAccountBranding;
+  usageLimits: UsageLimits;
+  usage: UsageSnapshot;
+  createdAt: string;
+}
+
+export interface ClientHealthRow {
+  clientId: string;
+  name: string;
+  status: string;
+  spend: number;
+  leads: number;
+  mrr: number;
+  healthScore: number;
+  roas: number;
+}
+
+export interface AgencyOverview {
+  subAccountId: string;
+  subAccountName: string;
+  totalSpend: number;
+  totalLeads: number;
+  totalMrr: number;
+  clientCount: number;
+  avgHealthScore: number;
+  clients: ClientHealthRow[];
+}
+
+export type TaskStatus = "todo" | "in_progress" | "done" | "cancelled";
+export type TaskPriority = "low" | "medium" | "high" | "urgent";
+
+export interface TaskRelatedTo {
+  type: string;
+  id: string;
+}
+
+export interface Task {
+  _id: string;
+  clientId: string;
+  title: string;
+  assigneeId: string;
+  assigneeName?: string;
+  due?: string;
+  status: TaskStatus;
+  priority: TaskPriority;
+  relatedTo: TaskRelatedTo;
+  createdBy?: string;
+  createdAt: string;
+  updatedAt?: string;
+}
+
+export interface TeamFeedItem {
+  kind: "task" | "comment" | "approval" | "audit";
+  at?: string;
+  title: string;
+  meta: Record<string, string | undefined>;
+}
+
+export interface Notification {
+  _id: string;
+  userId: string;
+  clientId: string;
+  type: string;
+  title: string;
+  body: string;
+  link: string;
+  read: boolean;
+  emailSent: boolean;
+  createdAt: string;
+}
+
+export interface RecordComment {
+  _id: string;
+  clientId: string;
+  resourceType: string;
+  resourceId: string;
+  body: string;
+  authorId: string;
+  authorName: string;
+  mentions: string[];
+  createdAt: string;
+}
+
+export interface ApprovalRequest {
+  _id: string;
+  clientId: string;
+  resourceType: string;
+  resourceId: string;
+  resourceLabel: string;
+  requestedBy: string;
+  requestedByName: string;
+  assigneeId: string;
+  assigneeName: string;
+  status: "pending" | "approved" | "rejected";
+  note: string;
+  reviewNote: string;
+  createdAt: string;
+  reviewedAt?: string;
+}
+
+export interface FeedItem {
+  kind: string;
+  at: string;
+  title: string;
+  meta: Record<string, unknown>;
+}
+
+export interface TeamMember {
+  _id: string;
+  name: string;
+  email: string;
+  role: string;
+}
+
+export interface BriefingPriority {
+  rank: number;
+  title: string;
+  detail: string;
+  type: "good" | "warn" | "act";
+}
+
+export interface BriefingPlanB {
+  trigger: string;
+  action: string;
+  expectedImpact: string;
+}
+
+export interface BriefingRead {
+  _id: string;
+  clientId: string;
+  briefingDate: string;
+  summary: string;
+  priorities: BriefingPriority[];
+  planB?: BriefingPlanB;
+  insightIds: string[];
+  proposalIds: string[];
+  createdAt: string;
+}
+
+export interface ProposedActionSummary {
+  _id: string;
+  kind: string;
+  label: string;
+  risk: "draft" | "send" | "spend";
+  status: string;
+}
+
+export interface AssistantCommandResponse {
+  conversationId: string;
+  reply: string;
+  proposedActions: ProposedActionSummary[];
+  toolsUsed: string[];
+}
+
+export interface AIProposalAction {
+  kind: string;
+  label: string;
+  risk: "draft" | "send" | "spend";
+  payload: Record<string, unknown>;
+  requiresConfirm: boolean;
+}
+
+export interface AIProposal {
+  _id: string;
+  clientId: string;
+  source: string;
+  action: AIProposalAction;
+  status: "pending" | "approved" | "rejected" | "executed" | "cancelled";
+  createdBy: string;
+  createdByName: string;
+  createdAt: string;
+}
+
+export interface ChatMessage {
+  role: "user" | "assistant" | "system";
+  content: string;
+  ts?: string;
+}
+
+export interface Conversation {
+  _id: string;
+  userId: string;
+  title: string;
+  messages: ChatMessage[];
+  createdAt: string;
+  updatedAt: string;
+}
+
+export interface CampaignBrief {
+  name: string;
+  objective: string;
+  audience: string;
+  channelsBudget: { channel: string; budgetInr: number; rationale: string }[];
+  adAngles: string[];
+  offer: string;
+  timeline: string;
+  keyKpi: string;
+}
+
+export interface ContentItem {
+  _id: string;
+  clientId: string;
+  weekOf: string;
+  day: "MON" | "TUE" | "WED" | "THU" | "FRI" | "SAT" | "SUN";
+  platform: "ig" | "fb" | "wa" | "google";
+  idea: string;
+  caption: string;
+  status: "idea" | "scheduled" | "posted";
+  scheduledAt?: string | null;
+}
+
+export interface ChannelsResponse {
+  clientId: string;
+  range: RangeKey;
+  channels: { channel: string; spend: number; revenue: number; leads: number; conversions: number; roas: number }[];
+}
+
+export interface SourcesResponse {
+  clientId: string;
+  range: RangeKey;
+  sources: { source: string; clicks: number; share: number }[];
+}
+
+export interface FunnelResponse {
+  clientId: string;
+  range: RangeKey;
+  funnel: { stage: string; value: number; rate: number }[];
+}
+
+export interface AnalyzeResponse {
+  clientId: string;
+  summary: string;
+  actions: { type: "good" | "warn" | "act"; text: string; priority: number }[];
+  insightIds: string[];
+}
+
+export interface Strategy {
+  _id: string;
+  clientId: string;
+  version: number;
+  goal: string;
+  planMarkdown: string;
+  status: "active" | "archived";
+}
+
+export interface OverviewResponse {
+  clientId: string;
+  range: RangeKey;
+  dataSource: "live" | "seeded";
+  kpis: {
+    roas: number;
+    leads: number;
+    conversions: number;
+    conversionRate: number;
+    spend: number;
+    revenue: number;
+    budget: number;
+    spendVsBudget: number;
+  };
+  deltas: {
+    roas: number | null;
+    leads: number | null;
+    conversionRate: number | null;
+    spend: number | null;
+    revenue: number | null;
+  };
+}
+
+export interface TimeseriesPoint {
+  date: string;
+  value: number;
+}
+
+export interface TimeseriesResponse {
+  clientId: string;
+  metric: string;
+  range: RangeKey;
+  series: TimeseriesPoint[];
+}
+
+export interface Insight {
+  _id: string;
+  clientId: string;
+  type: "good" | "warn" | "act";
+  text: string;
+  category?: string;
+  action?: {
+    kind: string;
+    targetType: string;
+    targetId: string;
+    payload?: Record<string, unknown>;
+  };
+  approval?: {
+    status: "none" | "pending" | "approved" | "rejected";
+    reviewedBy?: string;
+    reviewedAt?: string;
+    note?: string;
+  };
+  execution?: {
+    status: "none" | "pending" | "done" | "failed";
+    executedAt?: string;
+    error?: string;
+  };
+  createdAt: string;
+}
+
+export interface CampaignKPIs {
+  leads: number;
+  orders: number;
+  roas: number;
+  conversionRate: number;
+  cpl: number;
+}
+
+export interface Campaign {
+  _id: string;
+  clientId: string;
+  name: string;
+  channel: string;
+  objective: string;
+  status: "draft" | "live" | "optimizing" | "ended";
+  budget: number;
+  spend: number;
+  kpis: CampaignKPIs;
+}
+
+export type LifecycleStage = "lead" | "mql" | "sql" | "customer" | "lost";
+
+export type ActivityType =
+  | "note"
+  | "call"
+  | "email"
+  | "whatsapp"
+  | "meeting"
+  | "status";
+
+export interface Contact {
+  _id: string;
+  clientId: string;
+  name: string;
+  email: string;
+  phone: string;
+  whatsapp: string;
+  source: string;
+  tags: string[];
+  lifecycleStage: LifecycleStage;
+  score: number;
+  ownerId?: string | null;
+  lastActivityAt?: string | null;
+  customFields: Record<string, unknown>;
+  createdAt: string;
+}
+
+export interface Activity {
+  _id: string;
+  contactId: string;
+  type: ActivityType;
+  body: string;
+  by: string;
+  at: string;
+}
+
+export interface ContactImportResult {
+  imported: number;
+  skipped: number;
+  updated?: number;
+  errors: string[];
+  headers?: string[];
+  mappingUsed?: Record<string, string>;
+}
+
+export type ContactFieldType = "text" | "number" | "date" | "select" | "boolean";
+
+export interface ContactFieldDefinition {
+  _id: string;
+  clientId: string;
+  key: string;
+  label: string;
+  fieldType: ContactFieldType;
+  options: string[];
+  required: boolean;
+}
+
+export interface DuplicateGroup {
+  matchReason: string;
+  contacts: Array<{
+    id: string;
+    name: string;
+    email: string;
+    phone: string;
+    score: number;
+    lifecycleStage: string;
+  }>;
+}
+
+export interface ImportPreview {
+  headers: string[];
+  sampleRows: Record<string, string>[];
+}
+
+export interface ContactSummarizeResponse {
+  contactId: string;
+  summary: string;
+  nextStep: string;
+}
+
+export interface Pipeline {
+  _id: string;
+  clientId: string;
+  name: string;
+  stages: string[];
+  createdAt: string;
+}
+
+export type DealStatus = "open" | "won" | "lost";
+
+export interface Deal {
+  _id: string;
+  clientId: string;
+  contactId?: string | null;
+  contactName?: string | null;
+  title: string;
+  value: number;
+  currency: string;
+  stage: string;
+  pipelineId: string;
+  probability: number;
+  expectedClose?: string | null;
+  status: DealStatus;
+  ownerId?: string | null;
+  createdAt: string;
+}
+
+export interface DealStats {
+  clientId: string;
+  pipelineId?: string | null;
+  pipelineValue: number;
+  forecast: number;
+  winRate: number;
+  openCount: number;
+  wonCount: number;
+  lostCount: number;
+}
+
+export interface AtRiskDeal {
+  dealId: string;
+  title: string;
+  risk: string;
+  recommendation: string;
+}
+
+export interface DealsAtRiskResponse {
+  clientId: string;
+  summary: string;
+  atRiskDeals: AtRiskDeal[];
+  actions: string[];
+}
+
+export type FormFieldType =
+  | "text"
+  | "email"
+  | "phone"
+  | "textarea"
+  | "select"
+  | "checkbox"
+  | "consent";
+
+export interface FormField {
+  id: string;
+  type: FormFieldType;
+  label: string;
+  name: string;
+  required: boolean;
+  placeholder: string;
+  options: string[];
+}
+
+export interface FormSettings {
+  submitMessage: string;
+  redirectUrl?: string | null;
+  tags: string[];
+  automationRules: { action: string; value: string }[];
+  exitIntentEnabled: boolean;
+  exitIntentTitle: string;
+  exitIntentBody: string;
+  consentText: string;
+  dpdpConsentRequired: boolean;
+  honeypotField: string;
+}
+
+export interface LeadForm {
+  _id: string;
+  clientId: string;
+  name: string;
+  fields: FormField[];
+  settings: FormSettings;
+  embedCode: string;
+}
+
+export type BlockType = "hero" | "text" | "image" | "form" | "cta";
+
+export interface PageBlock {
+  id: string;
+  type: BlockType;
+  props: Record<string, string>;
+}
+
+export interface PageTheme {
+  primaryColor: string;
+  background: string;
+  accent: string;
+  font: string;
+}
+
+export interface LandingPage {
+  _id: string;
+  clientId: string;
+  name: string;
+  slug: string;
+  blocks: PageBlock[];
+  published: boolean;
+  theme: PageTheme;
+  formId?: string | null;
+  createdAt: string;
+}
+
+export interface FormCopyResponse {
+  headline: string;
+  description: string;
+  fieldPlaceholders: Record<string, string>;
+  submitButton: string;
+  consentText: string;
+}
+
+export interface LandingPageCopyResponse {
+  blocks: { type: BlockType; props: Record<string, string> }[];
+}
+
+export interface FormSubmitResponse {
+  success: boolean;
+  contactId?: string;
+  message: string;
+}
+
+export type FunnelStepType = "page" | "form" | "email" | "wait" | "condition";
+
+export interface FunnelStep {
+  id: string;
+  type: FunnelStepType;
+  ref: string;
+  label: string;
+}
+
+export interface MarketingFunnel {
+  _id: string;
+  clientId: string;
+  name: string;
+  steps: FunnelStep[];
+  createdAt: string;
+}
+
+export interface FunnelStepStats {
+  index: number;
+  type: FunnelStepType;
+  ref: string;
+  label: string;
+  entered: number;
+  completed: number;
+  conversionFromPrevious: number | null;
+  conversionFromStart: number;
+}
+
+export interface FunnelStats {
+  funnelId: string;
+  clientId: string;
+  name: string;
+  steps: FunnelStepStats[];
+  overallConversion: number;
+}
+
+export interface FunnelDesignResponse {
+  name: string;
+  steps: FunnelStep[];
+  rationale: string;
+}
+
+export type EmailBlockType = "header" | "text" | "button" | "image" | "divider";
+
+export interface EmailBlock {
+  id: string;
+  type: EmailBlockType;
+  props: Record<string, string>;
+}
+
+export interface SegmentRule {
+  field: string;
+  op: "eq" | "neq" | "contains" | "gte" | "lte" | "in";
+  value: string;
+}
+
+export interface AudienceSegment {
+  _id: string;
+  clientId: string;
+  name: string;
+  rules: SegmentRule[];
+  createdAt: string;
+}
+
+export interface SegmentPreview {
+  segmentId: string;
+  count: number;
+  sampleEmails: string[];
+}
+
+export interface EmailTemplate {
+  _id: string;
+  clientId: string;
+  name: string;
+  subject: string;
+  html: string;
+  blocks: EmailBlock[];
+  createdAt: string;
+}
+
+export type EmailCampaignStatus = "draft" | "scheduled" | "sent";
+
+export interface EmailCampaignStats {
+  sent: number;
+  opens: number;
+  clicks: number;
+  unsub: number;
+}
+
+export interface EmailCampaign {
+  _id: string;
+  clientId: string;
+  name: string;
+  subject: string;
+  html: string;
+  blocks: EmailBlock[];
+  segmentId?: string | null;
+  status: EmailCampaignStatus;
+  scheduledAt?: string | null;
+  stats: EmailCampaignStats;
+  createdAt: string;
+}
+
+export interface EmailWriteResponse {
+  subject: string;
+  blocks: EmailBlock[];
+  html: string;
+}
+
+export interface SubjectLinesResponse {
+  variants: string[];
+}
+
+export interface EmailCampaignSendResult {
+  campaignId: string;
+  sent: number;
+  skipped: number;
+  errors: string[];
+}
+
+export type MessageChannel = "sms" | "whatsapp";
+export type MessageDirection = "inbound" | "outbound";
+
+export interface Message {
+  _id: string;
+  clientId: string;
+  contactId: string;
+  channel: MessageChannel;
+  direction: MessageDirection;
+  body: string;
+  templateId?: string | null;
+  status: string;
+  createdAt: string;
+  contactName?: string | null;
+}
+
+export interface MessageThread {
+  contactId: string;
+  contactName: string;
+  phone: string;
+  channel: MessageChannel;
+  lastBody: string;
+  lastAt: string;
+  unread: number;
+}
+
+export interface WhatsAppTemplate {
+  _id: string;
+  clientId: string;
+  name: string;
+  waTemplateName: string;
+  language: string;
+  category: string;
+  status: string;
+  body: string;
+  variables: string[];
+  createdAt: string;
+}
+
+export interface DraftReplyResponse {
+  reply: string;
+}
+
+export interface WriteBroadcastResponse {
+  body: string;
+  templateName?: string;
+  variables?: string[];
+}
+
+export type WorkflowTriggerType =
+  | "form_submit"
+  | "tag_added"
+  | "stage_change"
+  | "new_contact"
+  | "datetime"
+  | "webhook";
+
+export type WorkflowStepType = "action" | "delay" | "condition" | "branch";
+
+export interface WorkflowStep {
+  id: string;
+  type: WorkflowStepType;
+  label: string;
+  config: Record<string, string | number | boolean>;
+}
+
+export interface MarketingWorkflow {
+  _id: string;
+  clientId: string;
+  name: string;
+  trigger: { type: WorkflowTriggerType; config: Record<string, string> };
+  steps: WorkflowStep[];
+  active: boolean;
+  createdAt: string;
+  enrollmentCount?: number;
+  activeEnrollments?: number;
+}
+
+export interface WorkflowEnrollment {
+  _id: string;
+  workflowId: string;
+  clientId: string;
+  contactId?: string | null;
+  status: string;
+  currentStepIndex: number;
+  resumeAt?: string | null;
+  startedAt: string;
+  updatedAt: string;
+  completedAt?: string | null;
+  logs: string[];
+}
+
+export interface WorkflowBuildResponse {
+  name: string;
+  trigger: { type: WorkflowTriggerType; config: Record<string, string> };
+  steps: WorkflowStep[];
+  rationale: string;
+}
+
+export type SocialPlatform = "ig" | "fb" | "linkedin" | "google";
+
+export interface SocialAccount {
+  _id: string;
+  clientId: string;
+  platform: SocialPlatform;
+  displayName: string;
+  externalId?: string;
+  pageId?: string;
+  igBusinessId?: string;
+  status: string;
+  avatarUrl?: string;
+  connectedAt: string;
+}
+
+export interface SocialMediaItem {
+  url: string;
+  type: string;
+  alt?: string;
+}
+
+export interface SocialPostStats {
+  likes: number;
+  comments: number;
+  shares: number;
+  impressions: number;
+  reach: number;
+}
+
+export interface SocialPost {
+  _id: string;
+  clientId: string;
+  accountIds: string[];
+  content: string;
+  media: SocialMediaItem[];
+  scheduledAt?: string | null;
+  status: string;
+  stats: SocialPostStats;
+  approval?: { status: string; note?: string };
+  createdAt: string;
+  publishedAt?: string | null;
+  externalIds?: Record<string, string>;
+  publishError?: string | null;
+  accountNames?: string[];
+}
+
+export interface SocialInteraction {
+  _id: string;
+  clientId: string;
+  accountId: string;
+  platform: string;
+  type: "comment" | "dm";
+  externalId?: string;
+  postId?: string | null;
+  authorName: string;
+  authorHandle?: string;
+  body: string;
+  direction: string;
+  status: string;
+  createdAt: string;
+  accountName?: string | null;
+}
+
+export interface SocialWeekPostsResponse {
+  posts: { day: string; platform: string; content: string; scheduledAt?: string }[];
+  savedCount: number;
+}
+
+export interface SocialReplyCommentResponse {
+  reply: string;
+}
+
+export type AssetType = "image" | "video" | "doc";
+
+export interface Asset {
+  _id: string;
+  clientId: string;
+  type: AssetType;
+  url: string;
+  name: string;
+  tags: string[];
+  folder: string;
+  mimeType?: string;
+  sizeBytes?: number;
+  createdAt: string;
+}
+
+export interface FolderSummary {
+  folder: string;
+  count: number;
+}
+
+export interface BrandLogo {
+  url: string;
+  label: string;
+  variant: string;
+}
+
+export interface BrandColor {
+  name: string;
+  hex: string;
+}
+
+export interface BrandFont {
+  name: string;
+  family: string;
+  role: string;
+}
+
+export interface BrandKit {
+  _id: string;
+  clientId: string;
+  logos: BrandLogo[];
+  colors: BrandColor[];
+  fonts: BrandFont[];
+  voice: string;
+  updatedAt: string;
+}
+
+export interface StudioGenerateResponse {
+  kind: string;
+  output: string;
+  variants: string[];
+}
+
+export interface RankHistoryPoint {
+  date: string;
+  rank: number;
+}
+
+export interface SeoKeyword {
+  _id: string;
+  clientId: string;
+  keyword: string;
+  rank: number;
+  change: number;
+  volume: number;
+  url?: string;
+  history: RankHistoryPoint[];
+  updatedAt: string;
+}
+
+export interface SeoAuditIssue {
+  severity: string;
+  message: string;
+}
+
+export interface SeoAuditResult {
+  url: string;
+  score: number;
+  title: string;
+  metaDescription: string;
+  h1Count: number;
+  issues: SeoAuditIssue[];
+  checks: Record<string, unknown>;
+}
+
+export interface GbpPost {
+  id: string;
+  summary: string;
+  callToAction?: string;
+  state: string;
+  createdAt?: string;
+}
+
+export interface GbpReview {
+  id: string;
+  author: string;
+  rating: number;
+  comment: string;
+  reply?: string;
+  createTime?: string;
+}
+
+export interface GbpInsights {
+  views: number;
+  searches: number;
+  actions: number;
+  period: string;
+}
+
+export interface GbpProfile {
+  _id: string;
+  clientId: string;
+  gbpAccountId: string;
+  locationName: string;
+  posts: GbpPost[];
+  reviews: GbpReview[];
+  insights: GbpInsights;
+  updatedAt: string;
+}
+
+export interface SuggestKeywordItem {
+  keyword: string;
+  volume?: number;
+  difficulty?: string;
+  intent?: string;
+}
+
+export interface SuggestKeywordsResponse {
+  keywords: SuggestKeywordItem[];
+}
+
+export interface GbpPostWriteResponse {
+  summary: string;
+  callToAction: string;
+  variants: string[];
+}
+
+export interface AdAccount {
+  _id: string;
+  clientId: string;
+  provider: "meta" | "google";
+  externalAccountId: string;
+  name: string;
+  currency: string;
+  lastSyncedAt?: string;
+}
+
+export interface AdCampaign {
+  _id: string;
+  clientId: string;
+  adAccountId: string;
+  provider: "meta" | "google";
+  externalId: string;
+  name: string;
+  objective: string;
+  status: "active" | "paused" | "ended" | "draft";
+  dailyBudget: number;
+  lifetimeBudget: number;
+  spend: number;
+  impressions: number;
+  clicks: number;
+  conversions: number;
+  revenue: number;
+  roas: number;
+  startDate?: string;
+  endDate?: string;
+  syncedAt: string;
+}
+
+export interface AdSet {
+  _id: string;
+  clientId: string;
+  adCampaignId: string;
+  externalId: string;
+  name: string;
+  status: "active" | "paused" | "ended";
+  dailyBudget: number;
+  spend: number;
+  impressions: number;
+  clicks: number;
+  conversions: number;
+  cpa: number;
+  roas: number;
+  targetingSummary: string;
+}
+
+export interface PacingAlert {
+  entityType: string;
+  entityId: string;
+  name: string;
+  severity: string;
+  message: string;
+  pacing: {
+    expectedSpend: number;
+    actualSpend: number;
+    pacingPct: number;
+    status: string;
+    dailyBudget: number;
+  };
+}
+
+export interface AdsOptimizeResponse {
+  summary: string;
+  proposals: {
+    kind: string;
+    targetType: string;
+    targetId: string;
+    text: string;
+    payload?: Record<string, unknown>;
+  }[];
+  insightIds: string[];
+}
+
+export interface AttributionCredit {
+  channel: string;
+  source: string;
+  credit: number;
+  conversions: number;
+  revenue: number;
+}
+
+export interface AttributionResult {
+  clientId: string;
+  model: "first" | "last" | "linear";
+  range: string;
+  credits: AttributionCredit[];
+  totalConversions: number;
+  totalRevenue: number;
+}
+
+export type DashboardWidgetType = "kpi" | "chart" | "table" | "funnel";
+
+export interface DashboardWidget {
+  id: string;
+  type: DashboardWidgetType;
+  title: string;
+  config: Record<string, unknown>;
+}
+
+export interface DashboardLayoutItem {
+  i: string;
+  x: number;
+  y: number;
+  w: number;
+  h: number;
+}
+
+export interface CustomDashboard {
+  _id: string;
+  clientId: string;
+  name: string;
+  widgets: DashboardWidget[];
+  layout: DashboardLayoutItem[];
+  defaultRange: RangeKey;
+  createdAt: string;
+  updatedAt: string;
+}
+
+export interface ScheduledReport {
+  _id: string;
+  clientId: string;
+  name: string;
+  frequency: "weekly" | "monthly";
+  dayOfWeek: number;
+  dayOfMonth: number;
+  recipients: string[];
+  range: RangeKey;
+  enabled: boolean;
+  whiteLabel: { brandName: string; logoUrl: string; accentColor: string };
+  lastSentAt?: string;
+  nextRunAt?: string;
+  createdAt: string;
+}
+
+export interface ReportShare {
+  _id: string;
+  clientId: string;
+  token: string;
+  range: RangeKey;
+  url: string;
+  expiresAt: string;
+  viewCount: number;
+}
+
+export interface MonthlySummaryResponse {
+  summary: string;
+  highlights: string[];
+  recommendations: string[];
+}
+
+export interface Review {
+  _id: string;
+  clientId: string;
+  source: "google" | "fb";
+  rating: number;
+  text: string;
+  author: string;
+  repliedAt?: string | null;
+  replyText?: string;
+  externalId?: string;
+  createdAt: string;
+}
+
+export interface ReviewTrendPoint {
+  date: string;
+  avgRating: number;
+  count: number;
+}
+
+export interface ReviewStats {
+  clientId: string;
+  avgRating: number;
+  total: number;
+  unreplied: number;
+  bySource: Record<string, number>;
+  trend: ReviewTrendPoint[];
+}
+
+export interface ReviewReplyDraftResponse {
+  reply: string;
+}
+
+export interface Appointment {
+  _id: string;
+  clientId: string;
+  contactId: string;
+  service: string;
+  start: string;
+  end: string;
+  status: "scheduled" | "confirmed" | "cancelled" | "completed" | "no_show";
+  reminderSent: boolean;
+  googleEventId?: string;
+  contactName?: string;
+}
+
+export interface ServiceOption {
+  name: string;
+  durationMinutes: number;
+}
+
+export interface TimeRange {
+  start: string;
+  end: string;
+}
+
+export interface AvailabilitySettings {
+  _id: string;
+  clientId: string;
+  bookingSlug: string;
+  timezone: string;
+  slotDurationMinutes: number;
+  bufferMinutes: number;
+  reminderHoursBefore: number;
+  reminderChannels: string[];
+  services: ServiceOption[];
+  weeklyHours: Record<string, TimeRange[]>;
+  enabled: boolean;
+  googleCalendarId: string;
+  updatedAt: string;
+}
+
+export interface PublicBookingInfo {
+  slug: string;
+  businessName: string;
+  timezone: string;
+  services: ServiceOption[];
+  slotDurationMinutes: number;
+}
+
+export interface InvoiceLineItem {
+  description: string;
+  quantity: number;
+  rate: number;
+  amount: number;
+}
+
+export type InvoiceStatus = "draft" | "sent" | "paid" | "overdue";
+export type EstimateStatus =
+  | "draft"
+  | "sent"
+  | "accepted"
+  | "declined"
+  | "expired"
+  | "converted";
+
+export interface Invoice {
+  _id: string;
+  clientId: string;
+  contactId: string;
+  invoiceNumber: string;
+  items: InvoiceLineItem[];
+  subtotal: number;
+  tax: number;
+  taxRate: number;
+  amount: number;
+  currency: string;
+  status: InvoiceStatus;
+  dueDate: string;
+  paymentLink: string;
+  paymentProvider: string;
+  contactName?: string;
+  notes: string;
+  sentAt?: string;
+  paidAt?: string;
+  createdAt: string;
+}
+
+export interface Estimate {
+  _id: string;
+  clientId: string;
+  contactId: string;
+  estimateNumber: string;
+  items: InvoiceLineItem[];
+  subtotal: number;
+  tax: number;
+  taxRate: number;
+  amount: number;
+  currency: string;
+  status: EstimateStatus;
+  validUntil: string;
+  contactName?: string;
+  notes: string;
+  invoiceId?: string;
+  sentAt?: string;
+  createdAt: string;
+}
+
+export interface InvoiceStats {
+  totalOutstanding: number;
+  totalPaidMonth: number;
+  overdueCount: number;
+  draftCount: number;
+  sentCount: number;
+  paidCount: number;
+  currency: string;
+}
+
+export interface User {
+  _id: string;
+  name: string;
+  email: string;
+  role: "founder" | "manager" | "member" | "client";
+}
+
+export interface IntegrationHubItem {
+  kind: string;
+  label: string;
+  status: "connected" | "disconnected" | "error" | "configured" | "pending";
+  clientId?: string;
+  accountId?: string;
+  integrationId?: string;
+  lastSyncedAt?: string;
+  detail?: string;
+  connectUrl?: string;
+  disconnectUrl?: string;
+}
+
+export interface NotificationPrefs {
+  emailMentions: boolean;
+  emailTasks: boolean;
+  emailBriefing: boolean;
+  emailApprovals: boolean;
+  inAppAll: boolean;
+  digestDaily: boolean;
+}
+
+export interface AuditLogEntry {
+  _id: string;
+  userId: string;
+  userName?: string;
+  action: string;
+  resource: string;
+  resourceId: string;
+  clientId?: string;
+  at: string;
+}
+
+export interface PlanLimits {
+  maxClients: number;
+  maxWorkflows: number;
+  maxFunnels: number;
+  maxAiCallsMonthly: number;
+  maxTeamMembers: number;
+}
+
+export interface Subscription {
+  teamId: string;
+  plan: string;
+  status: string;
+  currentPeriodStart: string;
+  currentPeriodEnd: string;
+  limits: PlanLimits;
+  amountInr: number;
+  currency: string;
+}
+
+export interface ClientUsageRow {
+  clientId: string;
+  clientName: string;
+  workflows: number;
+  funnels: number;
+  aiCallsMonth: number;
+  integrationsConnected: number;
+}
+
+export interface BillingUsage {
+  teamUsage: {
+    clients: number;
+    workflows: number;
+    funnels: number;
+    aiCallsMonth: number;
+  };
+  limits: PlanLimits;
+  clients: ClientUsageRow[];
+}

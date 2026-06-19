@@ -1,0 +1,143 @@
+"use client";
+
+import { useMemo } from "react";
+import { Btn } from "@/components/ui/btn";
+import { Input, Select } from "@/components/ui/input";
+import { cn } from "@/lib/cn";
+
+export type ListFilter = {
+  id: string;
+  label: string;
+  value: string;
+  options: { value: string; label: string }[];
+  onChange: (value: string) => void;
+};
+
+export type ListSortOption = {
+  value: string;
+  label: string;
+};
+
+export function ListToolbar({
+  search,
+  onSearchChange,
+  searchPlaceholder = "Search…",
+  filters = [],
+  sort,
+  sortOptions = [],
+  onSortChange,
+  savedViews,
+  activeViewId,
+  onViewChange,
+  onSaveView,
+  bulkActions,
+  selectedCount = 0,
+  className,
+  testId,
+}: {
+  search?: string;
+  onSearchChange?: (value: string) => void;
+  searchPlaceholder?: string;
+  filters?: ListFilter[];
+  sort?: string;
+  sortOptions?: ListSortOption[];
+  onSortChange?: (value: string) => void;
+  savedViews?: { id: string; name: string }[];
+  activeViewId?: string | null;
+  onViewChange?: (id: string | null) => void;
+  onSaveView?: () => void;
+  bulkActions?: React.ReactNode;
+  selectedCount?: number;
+  className?: string;
+  testId?: string;
+}) {
+  const showSavedViews =
+    savedViews && savedViews.length > 0 && onViewChange;
+
+  const viewSelectValue = useMemo(
+    () => activeViewId ?? "",
+    [activeViewId]
+  );
+
+  return (
+    <div
+      className={cn("space-y-3", className)}
+      data-testid={testId}
+    >
+      <div className="flex flex-col gap-3 lg:flex-row lg:flex-wrap lg:items-center">
+        {onSearchChange !== undefined && (
+          <Input
+            type="search"
+            value={search ?? ""}
+            onChange={(e) => onSearchChange(e.target.value)}
+            placeholder={searchPlaceholder}
+            aria-label="Search list"
+            className="min-w-[200px] flex-1"
+          />
+        )}
+        {filters.map((f) => (
+          <Select
+            key={f.id}
+            value={f.value}
+            onChange={(e) => f.onChange(e.target.value)}
+            aria-label={f.label}
+            className="w-full sm:w-auto sm:min-w-[140px]"
+          >
+            {f.options.map((o) => (
+              <option key={o.value || "__all"} value={o.value}>
+                {o.label}
+              </option>
+            ))}
+          </Select>
+        ))}
+        {sortOptions.length > 0 && onSortChange && (
+          <Select
+            value={sort ?? sortOptions[0]?.value}
+            onChange={(e) => onSortChange(e.target.value)}
+            aria-label="Sort list"
+            className="w-full sm:w-auto sm:min-w-[140px]"
+          >
+            {sortOptions.map((o) => (
+              <option key={o.value} value={o.value}>
+                {o.label}
+              </option>
+            ))}
+          </Select>
+        )}
+        {showSavedViews && (
+          <Select
+            value={viewSelectValue}
+            onChange={(e) =>
+              onViewChange(e.target.value === "" ? null : e.target.value)
+            }
+            aria-label="Saved views"
+            className="w-full sm:w-auto sm:min-w-[160px]"
+          >
+            <option value="">Default view</option>
+            {savedViews.map((v) => (
+              <option key={v.id} value={v.id}>
+                {v.name}
+              </option>
+            ))}
+          </Select>
+        )}
+        {onSaveView && (
+          <Btn variant="ghost" className="text-xs shrink-0" onClick={onSaveView}>
+            Save view
+          </Btn>
+        )}
+      </div>
+      {selectedCount > 0 && bulkActions && (
+        <div
+          className="flex flex-wrap items-center gap-2 rounded-card border border-accent-cyan/30 bg-accent-cyan/5 px-3 py-2"
+          role="status"
+        >
+          <span className="text-xs text-text-secondary">
+            {selectedCount} selected
+          </span>
+          {bulkActions}
+        </div>
+      )}
+    </div>
+  );
+}

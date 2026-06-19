@@ -9,22 +9,36 @@ import { useAuth } from "@/contexts/auth-context";
 import { useToast, getErrorMessage } from "@/contexts/toast-context";
 import { staticQueryOptions } from "@/lib/query-config";
 import type {
+  AIDemoResult,
+  AIFeatureModeEntry,
+  AIProviderStatus,
+  AISettings,
+  AIUsageSummary,
   AuditLogEntry,
   IntegrationHubItem,
   NotificationPrefs,
   Paginated,
   User,
+  CascadeMode,
 } from "@/lib/types";
 import { Panel } from "@/components/ui/panel";
 import { Btn } from "@/components/ui/btn";
-import { EmptyState } from "@/components/ui/empty-state";
 import { cn } from "@/lib/cn";
+import { EmptyState } from "@/components/ui/empty-state";
+import { QueryError } from "@/components/ui/query-error";
+import { ListToolbar } from "@/components/ui/list-toolbar";
+import { RunPageShell } from "@/components/run/run-page-shell";
+import { useConfirm } from "@/components/ui/modal";
+import { BrandingSettingsPanel } from "@/components/settings/branding-settings-panel";
 
 const TABS = [
   { id: "integrations", label: "Integrations" },
+  { id: "branding", label: "Branding" },
+  { id: "ai", label: "AI models" },
   { id: "team", label: "Team" },
   { id: "notifications", label: "Notifications" },
   { id: "api-keys", label: "API keys" },
+  { id: "webhooks", label: "Webhooks" },
   { id: "audit", label: "Audit log" },
 ] as const;
 
@@ -38,10 +52,31 @@ const STATUS_COLOR: Record<string, string> = {
   pending: "text-status-amber",
 };
 
+const MODE_OPTIONS: { value: CascadeMode; label: string }[] = [
+  { value: "draft+finalize", label: "Free draft → Claude polish" },
+  { value: "free-only", label: "Free model only" },
+  { value: "claude-only", label: "Claude only" },
+];
+
+const CATEGORY_LABELS: Record<string, string> = {
+  content: "Content & copy",
+  crm: "CRM & summaries",
+  strategy: "Strategy & high-stakes",
+  utility: "Utilities (translate, transcribe, extract)",
+  image: "Image generation",
+};
+
+const MODE_COLOR: Record<CascadeMode, string> = {
+  "draft+finalize": "text-accent-cyan",
+  "free-only": "text-status-green",
+  "claude-only": "text-accent-royal",
+};
+
 export function SettingsPage() {
   const searchParams = useSearchParams();
   const initialTab = (searchParams.get("tab") as TabId) || "integrations";
   const [tab, setTab] = useState<TabId>(initialTab);
+  const [integrationSearch, setIntegrationSearch] = useState("");
   const { clientId } = useClient();
   const { user } = useAuth();
   const { toast } = useToast();
@@ -94,25 +129,50 @@ export function SettingsPage() {
     [toast]
   );
 
+  const filteredHub = hub?.filter(
+    (item) =>
+      !integrationSearch.trim() ||
+      item.label.toLowerCase().includes(integrationSearch.toLowerCase()) ||
+      item.kind.toLowerCase().includes(integrationSearch.toLowerCase()) ||
+      item.status.includes(integrationSearch.toLowerCase())
+  );
+
   return (
-    <div className="space-y-6">
-      <div className="flex flex-wrap gap-2 border-b border-border-hairline pb-3">
-        {TABS.map((t) => (
-          <button
-            key={t.id}
-            type="button"
-            onClick={() => setTab(t.id)}
-            className={cn(
-              "rounded-card px-3 py-1.5 text-sm transition-colors",
-              tab === t.id
-                ? "bg-accent-royal/20 text-text-primary font-medium"
-                : "text-text-muted hover:text-text-secondary"
-            )}
-          >
-            {t.label}
-          </button>
-        ))}
-      </div>
+    <RunPageShell
+      testId="settings-page"
+      title="Settings"
+      subtitle="Integrations, AI routing, branding, team RBAC, API keys, webhooks, and audit logs"
+      requireClient={false}
+      toolbar={
+        <div className="flex flex-col gap-3 lg:flex-row lg:flex-wrap lg:items-center">
+          <div className="flex flex-wrap gap-2 border-b border-border-hairline pb-0 lg:border-0 lg:pb-0">
+            {TABS.map((t) => (
+              <button
+                key={t.id}
+                type="button"
+                data-testid={`settings-tab-${t.id}`}
+                onClick={() => setTab(t.id)}
+                className={cn(
+                  "rounded-full px-3 py-1.5 type-caption transition-colors",
+                  tab === t.id
+                    ? "bg-accent-royal/20 text-text-primary font-medium"
+                    : "text-text-muted hover:text-text-secondary"
+                )}
+              >
+                {t.label}
+              </button>
+            ))}
+          </div>
+          {tab === "integrations" && (
+            <ListToolbar
+              search={integrationSearch}
+              onSearchChange={setIntegrationSearch}
+              searchPlaceholder="Search integrations…"
+            />
+          )}
+        </div>
+      }
+    >
 
       {tab === "integrations" && (
         <Panel title="Integrations hub" subtitle="Connect platforms — tokens stored encrypted server-side">
@@ -128,11 +188,13 @@ export function SettingsPage() {
           </div>
           {hubLoading ? (
             <p className="text-sm text-text-muted">Loading…</p>
-          ) : !hub?.length ? (
+          ) : !hubLoading && !hub?.length ? (
             <EmptyState title="No integrations" description="Connect a provider to get started." />
+          ) : !filteredHub?.length ? (
+            <EmptyState title="No matches" description="Try a different search term." />
           ) : (
             <ul className="space-y-2">
-              {hub.map((item) => (
+              {filteredHub!.map((item) => (
                 <li
                   key={item.kind}
                   className="flex flex-wrap items-center justify-between gap-3 rounded-card border border-border-hairline bg-navy-deep/40 px-4 py-3"
@@ -171,6 +233,16 @@ export function SettingsPage() {
         </Panel>
       )}
 
+      {tab === "branding" && isFounder && <BrandingSettingsPanel />}
+      {tab === "branding" && !isFounder && (
+        <EmptyState title="Founders only" description="White-label branding can only be managed by founders." />
+      )}
+
+      {tab === "ai" && isManager && <AISettingsPanel />}
+      {tab === "ai" && !isManager && (
+        <EmptyState title="Managers only" description="AI model settings require manager role or higher." />
+      )}
+
       {tab === "team" && isFounder && <TeamPanel />}
       {tab === "team" && !isFounder && (
         <EmptyState title="Founders only" description="Team management requires founder role." />
@@ -183,11 +255,16 @@ export function SettingsPage() {
         <EmptyState title="Founders only" description="API keys can only be managed by founders." />
       )}
 
+      {tab === "webhooks" && isManager && <WebhooksPanel />}
+      {tab === "webhooks" && !isManager && (
+        <EmptyState title="Managers only" description="Webhook configuration requires manager role or higher." />
+      )}
+
       {tab === "audit" && isManager && <AuditPanel clientId={clientId} />}
       {tab === "audit" && !isManager && (
         <EmptyState title="Managers only" description="Audit log requires manager role or higher." />
       )}
-    </div>
+    </RunPageShell>
   );
 }
 
@@ -275,6 +352,17 @@ function TeamPanel() {
           onChange={(e) => setInvite({ ...invite, password: e.target.value })}
           className="w-full rounded-card border border-border-hairline bg-navy-deep/60 px-3 py-2 text-sm"
         />
+        <select
+          value={invite.role}
+          onChange={(e) =>
+            setInvite({ ...invite, role: e.target.value as "member" | "manager" | "founder" })
+          }
+          className="w-full rounded-card border border-border-hairline bg-navy-deep/60 px-3 py-2 text-sm"
+        >
+          <option value="member">Member</option>
+          <option value="manager">Manager</option>
+          <option value="founder">Founder</option>
+        </select>
         <Btn
           disabled={!invite.name || !invite.email || invite.password.length < 8 || sendInvite.isPending}
           onClick={() => sendInvite.mutate()}
@@ -411,6 +499,434 @@ function ApiKeysPanel() {
           </li>
         ))}
       </ul>
+    </Panel>
+  );
+}
+
+function AISettingsPanel() {
+  const { toast } = useToast();
+  const queryClient = useQueryClient();
+  const [budget, setBudget] = useState<number | null>(null);
+  const [threshold, setThreshold] = useState<number | null>(null);
+  const [featureModes, setFeatureModes] = useState<Record<string, CascadeMode>>({});
+  const [demo, setDemo] = useState<AIDemoResult | null>(null);
+
+  const { data: featureMap, isLoading: mapLoading } = useQuery({
+    queryKey: ["ai-feature-map"],
+    queryFn: async () => {
+      const { data } = await api.get<AIFeatureModeEntry[]>("/settings/ai/features");
+      return data;
+    },
+  });
+
+  const { data: settings, isLoading: settingsLoading } = useQuery({
+    queryKey: ["ai-settings"],
+    queryFn: async () => {
+      const { data } = await api.get<AISettings>("/settings/ai");
+      return data;
+    },
+  });
+
+  const { data: usage } = useQuery({
+    queryKey: ["ai-usage"],
+    queryFn: async () => {
+      const { data } = await api.get<AIUsageSummary>("/settings/ai/usage");
+      return data;
+    },
+  });
+
+  const { data: providers } = useQuery({
+    queryKey: ["ai-providers"],
+    queryFn: async () => {
+      const { data } = await api.get<AIProviderStatus[]>("/settings/ai/providers");
+      return data;
+    },
+  });
+
+  useEffect(() => {
+    if (settings) {
+      setBudget(settings.monthlyClaudeTokenBudget);
+      setThreshold(settings.budgetPrefersFreeThresholdPct);
+      setFeatureModes(settings.featureModes || {});
+    }
+  }, [settings]);
+
+  useEffect(() => {
+    if (!featureMap?.length) return;
+    setFeatureModes((prev) => {
+      const modes: Record<string, CascadeMode> = {};
+      for (const row of featureMap) {
+        modes[row.key] = prev[row.key] ?? row.assignedMode;
+      }
+      return modes;
+    });
+  }, [featureMap]);
+
+  const save = useMutation({
+    mutationFn: async () => {
+      await api.put("/settings/ai", {
+        monthlyClaudeTokenBudget: budget,
+        budgetPrefersFreeThresholdPct: threshold,
+      });
+    },
+    onSuccess: () => {
+      queryClient.invalidateQueries({ queryKey: ["ai-settings"] });
+      toast("AI settings saved", "success");
+    },
+    onError: (e) => toast(getErrorMessage(e), "error"),
+  });
+
+  const saveModes = useMutation({
+    mutationFn: async () => {
+      await api.put("/settings/ai", { featureModes });
+    },
+    onSuccess: () => {
+      queryClient.invalidateQueries({ queryKey: ["ai-settings"] });
+      queryClient.invalidateQueries({ queryKey: ["ai-feature-map"] });
+      toast("Feature routing saved", "success");
+    },
+    onError: (e) => toast(getErrorMessage(e), "error"),
+  });
+
+  const runDemo = useMutation({
+    mutationFn: async () => {
+      const { data } = await api.post<AIDemoResult>("/settings/ai/demo-draft-finalize");
+      return data;
+    },
+    onSuccess: (data) => {
+      setDemo(data);
+      queryClient.invalidateQueries({ queryKey: ["ai-usage"] });
+      toast("Draft+finalize demo complete", "success");
+    },
+    onError: (e) => toast(getErrorMessage(e), "error"),
+  });
+
+  if (settingsLoading || budget === null || threshold === null) {
+    return <p className="text-sm text-text-muted">Loading AI settings…</p>;
+  }
+
+  const budgetPct = usage?.budgetUsedPct ?? 0;
+  const budgetColor =
+    budgetPct >= threshold ? "text-status-amber" : "text-status-green";
+
+  return (
+    <div className="space-y-6">
+      <Panel
+        title="Multi-model cascade"
+        subtitle="Free models draft routine work; Claude finalizes content and handles high-stakes tasks. AI proposes — humans approve."
+      >
+        <div className="grid gap-4 sm:grid-cols-2 mb-4">
+          <label className="text-sm space-y-1">
+            <span className="text-text-muted">Monthly Claude token budget</span>
+            <input
+              type="number"
+              min={10000}
+              step={10000}
+              value={budget}
+              onChange={(e) => setBudget(Number(e.target.value))}
+              className="w-full rounded-card border border-border-hairline bg-navy-deep/60 px-3 py-2"
+            />
+          </label>
+          <label className="text-sm space-y-1">
+            <span className="text-text-muted">Prefer free models above (%)</span>
+            <input
+              type="number"
+              min={50}
+              max={100}
+              value={threshold}
+              onChange={(e) => setThreshold(Number(e.target.value))}
+              className="w-full rounded-card border border-border-hairline bg-navy-deep/60 px-3 py-2"
+            />
+          </label>
+        </div>
+        <Btn onClick={() => save.mutate()} disabled={save.isPending}>
+          Save budget settings
+        </Btn>
+      </Panel>
+
+      <Panel title="Provider status" subtitle="LIVE = key configured (Pollinations is always keyless)">
+        {!providers?.length ? (
+          <p className="text-sm text-text-muted">No providers registered.</p>
+        ) : (
+          <table className="w-full text-xs">
+            <thead>
+              <tr className="text-left text-text-muted border-b border-border-hairline">
+                <th className="py-2 pr-3">Provider</th>
+                <th className="py-2 pr-3">Type</th>
+                <th className="py-2">Status</th>
+              </tr>
+            </thead>
+            <tbody>
+              {providers.map((p) => (
+                <tr key={`${p.provider}-${p.type}`} className="border-b border-border-hairline/50">
+                  <td className="py-2 pr-3 capitalize">{p.provider}</td>
+                  <td className="py-2 pr-3">{p.type}</td>
+                  <td
+                    className={cn(
+                      "py-2 capitalize",
+                      p.status === "LIVE" ? "text-status-green" : "text-text-muted"
+                    )}
+                  >
+                    {p.status}
+                  </td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        )}
+      </Panel>
+
+      {usage && (
+        <Panel title={`Usage — ${usage.month}`} subtitle="Token/credit tracking for cost savings">
+          <div className="grid gap-3 sm:grid-cols-3 text-sm mb-4">
+            <div>
+              <p className="text-text-muted text-xs">Claude tokens</p>
+              <p className="font-medium">{usage.claudeTokens.toLocaleString()}</p>
+            </div>
+            <div>
+              <p className="text-text-muted text-xs">Free model tokens</p>
+              <p className="font-medium">{usage.freeTokens.toLocaleString()}</p>
+            </div>
+            <div>
+              <p className="text-text-muted text-xs">Est. savings</p>
+              <p className="font-medium">₹{usage.estimatedSavingsInr.toFixed(2)}</p>
+            </div>
+          </div>
+          <p className={cn("text-sm mb-3", budgetColor)}>
+            Budget used: {budgetPct.toFixed(1)}% of {usage.monthlyClaudeTokenBudget.toLocaleString()} tokens
+          </p>
+          {usage.byProvider.length > 0 && (
+            <ul className="text-xs space-y-1 text-text-secondary">
+              {usage.byProvider.map((r) => (
+                <li key={r.provider}>
+                  {r.provider}: {r.calls} calls · {r.tokens.toLocaleString()} tokens
+                </li>
+              ))}
+            </ul>
+          )}
+        </Panel>
+      )}
+
+      <Panel
+        title="Draft + finalize demo"
+        subtitle="Free model drafts → Claude polishes with brand voice (email feature mode)"
+      >
+        <Btn variant="ghost" disabled={runDemo.isPending} onClick={() => runDemo.mutate()}>
+          {runDemo.isPending ? "Running…" : "Run email draft+finalize example"}
+        </Btn>
+        {demo && (
+          <div className="mt-4 space-y-3 text-sm">
+            <p className="text-xs text-status-amber">{demo.safetyNote}</p>
+            <div className="rounded-card border border-border-hairline bg-navy-deep/40 p-3 whitespace-pre-wrap">
+              {demo.output}
+            </div>
+            <div className="text-xs text-text-muted space-y-1">
+              <p>
+                Mode: <span className="text-text-secondary">{demo.trace.mode}</span>
+                {demo.trace.draftProvider && (
+                  <> · Draft: {demo.trace.draftProvider}</>
+                )}
+                {demo.trace.finalProvider && (
+                  <> · Final: {demo.trace.finalProvider}</>
+                )}
+                {demo.trace.cached && <> · (cached)</>}
+              </p>
+              {demo.contextUsed?.brandName && (
+                <p>Client context: {demo.contextUsed.brandName}</p>
+              )}
+            </div>
+          </div>
+        )}
+      </Panel>
+
+      {featureMap && featureMap.length > 0 && (
+        <Panel
+          title="AI feature routing map"
+          subtitle="Every AI task in Novaro — assigned cascade mode and model tier"
+        >
+          {mapLoading ? (
+            <p className="text-sm text-text-muted">Loading feature map…</p>
+          ) : (
+            <div className="space-y-6">
+              {(["content", "crm", "strategy", "utility", "image"] as const).map((cat) => {
+                const rows = featureMap.filter((r) => r.category === cat);
+                if (!rows.length) return null;
+                return (
+                  <div key={cat}>
+                    <h3 className="text-sm font-medium mb-2">
+                      {CATEGORY_LABELS[cat] || cat}
+                    </h3>
+                    <div className="overflow-x-auto">
+                      <table className="w-full text-xs">
+                        <thead>
+                          <tr className="text-left text-text-muted border-b border-border-hairline">
+                            <th className="py-2 pr-3">Feature</th>
+                            <th className="py-2 pr-3">Endpoint</th>
+                            <th className="py-2 pr-3">Default</th>
+                            <th className="py-2">Assigned mode</th>
+                          </tr>
+                        </thead>
+                        <tbody>
+                          {rows.map((row) => {
+                            const mode = featureModes[row.key] ?? row.assignedMode;
+                            return (
+                              <tr
+                                key={row.key}
+                                className="border-b border-border-hairline/50"
+                              >
+                                <td className="py-2 pr-3">
+                                  <p className="font-medium text-text-primary">{row.label}</p>
+                                  <p className="text-text-muted font-mono">{row.key}</p>
+                                </td>
+                                <td className="py-2 pr-3 text-text-muted font-mono">
+                                  {row.endpoint || "—"}
+                                </td>
+                                <td className="py-2 pr-3 text-text-muted">{row.defaultMode}</td>
+                                <td className="py-2">
+                                  <select
+                                    value={mode}
+                                    className={cn(
+                                      "rounded-card border border-border-hairline bg-navy-deep/60 px-2 py-1 text-xs",
+                                      MODE_COLOR[mode]
+                                    )}
+                                    onChange={(e) =>
+                                      setFeatureModes({
+                                        ...featureModes,
+                                        [row.key]: e.target.value as CascadeMode,
+                                      })
+                                    }
+                                  >
+                                    {MODE_OPTIONS.map((o) => (
+                                      <option key={o.value} value={o.value}>
+                                        {o.label}
+                                      </option>
+                                    ))}
+                                  </select>
+                                </td>
+                              </tr>
+                            );
+                          })}
+                        </tbody>
+                      </table>
+                    </div>
+                  </div>
+                );
+              })}
+              <Btn onClick={() => saveModes.mutate()} disabled={saveModes.isPending}>
+                Save feature routing
+              </Btn>
+            </div>
+          )}
+        </Panel>
+      )}
+    </div>
+  );
+}
+
+function WebhooksPanel() {
+  const { toast } = useToast();
+  const queryClient = useQueryClient();
+  const confirm = useConfirm();
+  const [name, setName] = useState("");
+  const [url, setUrl] = useState("");
+
+  const { data, isLoading, isError, refetch } = useQuery({
+    queryKey: ["settings-webhooks"],
+    queryFn: async () => {
+      const { data: res } = await api.get<
+        Array<{
+          _id: string;
+          name: string;
+          url: string;
+          events: string[];
+          active: boolean;
+          lastTriggeredAt?: string;
+        }>
+      >("/settings/webhooks");
+      return res;
+    },
+  });
+
+  const create = useMutation({
+    mutationFn: async () => {
+      await api.post("/settings/webhooks", { name, url, events: ["*"], active: true });
+    },
+    onSuccess: () => {
+      setName("");
+      setUrl("");
+      queryClient.invalidateQueries({ queryKey: ["settings-webhooks"] });
+      toast("Webhook created", "success");
+    },
+    onError: (e) => toast(getErrorMessage(e), "error"),
+  });
+
+  const remove = useMutation({
+    mutationFn: async (id: string) => {
+      await api.delete(`/settings/webhooks/${id}`);
+    },
+    onSuccess: () => {
+      queryClient.invalidateQueries({ queryKey: ["settings-webhooks"] });
+      toast("Webhook removed", "success");
+    },
+    onError: (e) => toast(getErrorMessage(e), "error"),
+  });
+
+  const handleDelete = async (id: string, hookName: string) => {
+    const ok = await confirm({
+      title: "Delete webhook?",
+      message: `"${hookName}" will stop receiving events.`,
+      confirmLabel: "Delete",
+    });
+    if (ok) remove.mutate(id);
+  };
+
+  return (
+    <Panel title="Outbound webhooks" subtitle="HTTPS endpoints for Novaro event notifications">
+      <div className="space-y-3 max-w-lg mb-6">
+        <input
+          value={name}
+          onChange={(e) => setName(e.target.value)}
+          placeholder="Webhook name"
+          className="w-full rounded-card border border-border-hairline bg-navy-deep/60 px-3 py-2 text-sm"
+        />
+        <input
+          value={url}
+          onChange={(e) => setUrl(e.target.value)}
+          placeholder="https://your-server.com/webhooks/novaro"
+          className="w-full rounded-card border border-border-hairline bg-navy-deep/60 px-3 py-2 text-sm"
+        />
+        <Btn onClick={() => create.mutate()} disabled={!name.trim() || !url.startsWith("https://") || create.isPending}>
+          Add webhook
+        </Btn>
+      </div>
+      {isLoading ? (
+        <p className="text-sm text-text-muted">Loading…</p>
+      ) : isError ? (
+        <QueryError onRetry={() => refetch()} />
+      ) : !data?.length ? (
+        <EmptyState title="No webhooks" description="Add an HTTPS endpoint to receive event payloads." />
+      ) : (
+        <ul className="space-y-2">
+          {data.map((hook) => (
+            <li
+              key={hook._id}
+              className="flex flex-wrap items-center justify-between gap-2 rounded-card border border-border-hairline bg-navy-deep/40 px-3 py-2 text-sm"
+            >
+              <div>
+                <p className="font-medium">{hook.name}</p>
+                <p className="type-caption text-text-muted break-all">{hook.url}</p>
+                <p className={cn("type-caption capitalize mt-0.5", hook.active ? "text-status-green" : "text-text-muted")}>
+                  {hook.active ? "Active" : "Inactive"}
+                  {hook.lastTriggeredAt && ` · last ${new Date(hook.lastTriggeredAt).toLocaleString()}`}
+                </p>
+              </div>
+              <Btn variant="ghost" onClick={() => handleDelete(hook._id, hook.name)}>
+                Delete
+              </Btn>
+            </li>
+          ))}
+        </ul>
+      )}
     </Panel>
   );
 }

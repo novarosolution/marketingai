@@ -6,14 +6,18 @@ import { api } from "@/lib/api";
 import { useClient } from "@/contexts/client-context";
 import { useToast, getErrorMessage } from "@/contexts/toast-context";
 import type { Appointment, AvailabilitySettings, Paginated } from "@/lib/types";
+import { RunPageShell } from "@/components/run/run-page-shell";
 import { Panel } from "@/components/ui/panel";
 import { Btn } from "@/components/ui/btn";
 import { EmptyState } from "@/components/ui/empty-state";
-import { PanelSkeleton } from "@/components/ui/skeleton";
+import { QueryError } from "@/components/ui/query-error";
+import { Badge } from "@/components/ui/badge";
+import { useConfirm } from "@/components/ui/modal";
 import { cn } from "@/lib/cn";
 
-const TABS = ["Calendar", "Settings"] as const;
+const TABS = ["Calendar", "Availability"] as const;
 const DAY_LABELS = ["Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun"];
+
 function startOfWeek(d: Date) {
   const x = new Date(d);
   x.setDate(x.getDate() - ((x.getDay() + 6) % 7));
@@ -31,6 +35,8 @@ export function AppointmentsPage() {
   const { clientId } = useClient();
   const { toast } = useToast();
   const queryClient = useQueryClient();
+  const confirm = useConfirm();
+
   const [tab, setTab] = useState<(typeof TABS)[number]>("Calendar");
   const [weekStart, setWeekStart] = useState(() => startOfWeek(new Date()));
 
@@ -40,7 +46,7 @@ export function AppointmentsPage() {
     return { from: from.toISOString(), to: to.toISOString() };
   }, [weekStart]);
 
-  const { data: appointments, isLoading } = useQuery({
+  const appointmentsQ = useQuery({
     queryKey: ["appointments", clientId, range.from],
     queryFn: async () => {
       const { data } = await api.get<Paginated<Appointment>>("/appointments", {
@@ -51,7 +57,7 @@ export function AppointmentsPage() {
     enabled: !!clientId && tab === "Calendar",
   });
 
-  const { data: settings, isLoading: settingsLoading } = useQuery({
+  const settingsQ = useQuery({
     queryKey: ["availability", clientId],
     queryFn: async () => {
       const { data } = await api.get<AvailabilitySettings>("/availability", {
@@ -64,17 +70,24 @@ export function AppointmentsPage() {
 
   const [slug, setSlug] = useState("");
   const [reminderHours, setReminderHours] = useState(24);
+  const [timezone, setTimezone] = useState("Asia/Kolkata");
+  const [slotDuration, setSlotDuration] = useState(30);
+  const [bufferMinutes, setBufferMinutes] = useState(0);
+  const [enabled, setEnabled] = useState(true);
   const [servicesText, setServicesText] = useState("");
 
   useEffect(() => {
-    if (settings) {
-      setSlug(settings.bookingSlug);
-      setReminderHours(settings.reminderHoursBefore);
-      setServicesText(
-        settings.services.map((s) => `${s.name}:${s.durationMinutes}`).join("\n")
-      );
+    if (settingsQ.data) {
+      const s = settingsQ.data;
+      setSlug(s.bookingSlug);
+      setReminderHours(s.reminderHoursBefore);
+      setTimezone(s.timezone || "Asia/Kolkata");
+      setSlotDuration(s.slotDurationMinutes);
+      setBufferMinutes(s.bufferMinutes);
+      setEnabled(s.enabled);
+      setServicesText(s.services.map((svc) => `${svc.name}:${svc.durationMinutes}`).join("\n"));
     }
-  }, [settings]);
+  }, [settingsQ.data]);
 
   const saveSettings = useMutation({
     mutationFn: async () => {
@@ -91,6 +104,10 @@ export function AppointmentsPage() {
         {
           bookingSlug: slug,
           reminderHoursBefore: reminderHours,
+          timezone,
+          slotDurationMinutes: slotDuration,
+          bufferMinutes,
+          enabled,
           services,
           reminderChannels: ["whatsapp", "sms"],
         },
@@ -121,40 +138,76 @@ export function AppointmentsPage() {
     for (let i = 0; i < 7; i++) {
       map.set(addDays(weekStart, i).toDateString(), []);
     }
-    for (const a of appointments || []) {
+    for (const a of appointmentsQ.data || []) {
       const key = new Date(a.start).toDateString();
       if (map.has(key)) map.get(key)!.push(a);
     }
     return map;
-  }, [appointments, weekStart]);
+  }, [appointmentsQ.data, weekStart]);
 
-  if (!clientId) {
-    return <EmptyState title="Select a client" description="Choose a client to manage appointments." />;
-  }
+  const remindersSent = (appointmentsQ.data ?? []).filter((a) => a.reminderSent).length;
+  const remindersPending = (appointmentsQ.data ?? []).filter((a) => !a.reminderSent).length;
+
+  const handleCancel = async (a: Appointment) => {
+    const ok = await confirm({
+      title: "Cancel appointment?",
+      message: `Cancel ${a.service} with ${a.contactName || "guest"}? Reminders will stop.`,
+      confirmLabel: "Cancel booking",
+    });
+    if (ok) cancelAppt.mutate(a._id);
+  };
 
   const bookUrl =
-    typeof window !== "undefined" && settings?.bookingSlug
-      ? `${window.location.origin}/book/${settings.bookingSlug}`
+    typeof window !== "undefined" && settingsQ.data?.bookingSlug
+      ? `${window.location.origin}/book/${settingsQ.data.bookingSlug}`
       : "";
 
   return (
-    <div className="space-y-6">
-      <div className="flex flex-wrap gap-2">
-        {TABS.map((t) => (
-          <button
-            key={t}
-            type="button"
-            onClick={() => setTab(t)}
-            className={cn(
-              "rounded-card px-4 py-2 text-sm font-medium",
-              tab === t
-                ? "bg-accent-royal/20 text-accent-cyan border border-accent-royal/30"
-                : "text-text-secondary border border-transparent"
-            )}
-          >
-            {t}
-          </button>
-        ))}
+    <RunPageShell
+      testId="appointments-page"
+      title="Appointments"
+      subtitle="Calendar, availability, booking management, and reminder status"
+      action={
+        bookUrl ? (
+          <a href={bookUrl} target="_blank" rel="noreferrer" className="text-sm text-accent-cyan">
+            Public booking page →
+          </a>
+        ) : undefined
+      }
+      toolbar={
+        <div className="inline-flex rounded-full border border-border-hairline bg-navy-deep/60 p-0.5">
+          {TABS.map((t) => (
+            <button
+              key={t}
+              type="button"
+              data-testid={`appointments-tab-${t.toLowerCase()}`}
+              onClick={() => setTab(t)}
+              className={cn(
+                "interactive rounded-full px-3 py-1.5 type-caption",
+                tab === t ? "bg-accent-royal/20 text-text-primary" : "text-text-muted"
+              )}
+            >
+              {t}
+            </button>
+          ))}
+        </div>
+      }
+    >
+      <div className="grid gap-4 sm:grid-cols-3">
+        <Panel title="This week">
+          <p className="font-heading text-3xl font-bold text-accent-cyan">
+            {appointmentsQ.data?.length ?? "—"}
+          </p>
+          <p className="type-caption text-text-muted">Scheduled bookings</p>
+        </Panel>
+        <Panel title="Reminders sent">
+          <p className="font-heading text-3xl font-bold text-status-green">{remindersSent}</p>
+          <p className="type-caption text-text-muted">WhatsApp + SMS delivered</p>
+        </Panel>
+        <Panel title="Reminders pending">
+          <p className="font-heading text-3xl font-bold text-status-amber">{remindersPending}</p>
+          <p className="type-caption text-text-muted">Within {reminderHours}h window</p>
+        </Panel>
       </div>
 
       {tab === "Calendar" && (
@@ -163,7 +216,7 @@ export function AppointmentsPage() {
             <Btn variant="ghost" onClick={() => setWeekStart(addDays(weekStart, -7))}>
               ← Prev
             </Btn>
-            <p className="text-sm text-text-muted">
+            <p className="type-body text-text-muted">
               {weekStart.toLocaleDateString()} – {addDays(weekStart, 6).toLocaleDateString()}
             </p>
             <Btn variant="ghost" onClick={() => setWeekStart(addDays(weekStart, 7))}>
@@ -171,10 +224,12 @@ export function AppointmentsPage() {
             </Btn>
           </div>
 
-          {isLoading ? (
-            <PanelSkeleton />
+          {appointmentsQ.isLoading ? null : appointmentsQ.isError ? (
+            <QueryError onRetry={() => appointmentsQ.refetch()} />
+          ) : !appointmentsQ.data?.length ? (
+            <EmptyState title="No appointments" description="Share your booking page to accept bookings." />
           ) : (
-            <div className="grid gap-3 md:grid-cols-7">
+            <div className="grid gap-3 md:grid-cols-7" data-testid="appointments-calendar">
               {DAY_LABELS.map((label, i) => {
                 const day = addDays(weekStart, i);
                 const items = byDay.get(day.toDateString()) || [];
@@ -183,7 +238,7 @@ export function AppointmentsPage() {
                     key={label}
                     className="rounded-card border border-border-hairline bg-navy-deep/40 p-2 min-h-[120px]"
                   >
-                    <p className="text-xs font-medium text-text-muted mb-2">
+                    <p className="type-caption font-medium text-text-muted mb-2">
                       {label} {day.getDate()}
                     </p>
                     <ul className="space-y-1">
@@ -200,13 +255,18 @@ export function AppointmentsPage() {
                             })}
                           </p>
                           <p className="truncate text-text-secondary">{a.contactName}</p>
-                          <button
-                            type="button"
-                            className="text-[10px] text-status-red mt-0.5"
-                            onClick={() => cancelAppt.mutate(a._id)}
-                          >
-                            Cancel
-                          </button>
+                          <div className="flex items-center justify-between mt-0.5">
+                            <Badge variant={a.reminderSent ? "success" : "warning"} size="sm">
+                              {a.reminderSent ? "Reminded" : "Pending"}
+                            </Badge>
+                            <button
+                              type="button"
+                              className="text-[10px] text-status-red"
+                              onClick={() => handleCancel(a)}
+                            >
+                              Cancel
+                            </button>
+                          </div>
                         </li>
                       ))}
                     </ul>
@@ -218,30 +278,63 @@ export function AppointmentsPage() {
         </div>
       )}
 
-      {tab === "Settings" && (
-        <Panel title="Booking settings">
-          {settingsLoading ? (
-            <PanelSkeleton />
+      {tab === "Availability" && (
+        <Panel title="Availability & booking settings">
+          {settingsQ.isLoading ? null : settingsQ.isError ? (
+            <QueryError onRetry={() => settingsQ.refetch()} />
           ) : (
             <div className="space-y-4 text-sm max-w-lg">
               {bookUrl && (
                 <div className="rounded-card border border-accent-royal/30 bg-accent-royal/5 p-3">
-                  <p className="text-xs text-text-muted mb-1">Public booking page</p>
+                  <p className="type-caption text-text-muted mb-1">Public booking page</p>
                   <a href={bookUrl} target="_blank" rel="noreferrer" className="text-accent-cyan break-all">
                     {bookUrl}
                   </a>
                 </div>
               )}
+              <label className="flex items-center gap-2">
+                <input type="checkbox" checked={enabled} onChange={(e) => setEnabled(e.target.checked)} />
+                <span>Accept online bookings</span>
+              </label>
               <label className="block">
-                <span className="text-text-muted text-xs">Booking slug (/book/…)</span>
+                <span className="type-caption text-text-muted">Booking slug (/book/…)</span>
                 <input
                   value={slug}
                   onChange={(e) => setSlug(e.target.value)}
+                  data-testid="appointments-slug"
                   className="mt-1 w-full rounded-card border border-border-hairline bg-navy-deep/60 px-3 py-2"
                 />
               </label>
               <label className="block">
-                <span className="text-text-muted text-xs">Reminder hours before</span>
+                <span className="type-caption text-text-muted">Timezone</span>
+                <input
+                  value={timezone}
+                  onChange={(e) => setTimezone(e.target.value)}
+                  className="mt-1 w-full rounded-card border border-border-hairline bg-navy-deep/60 px-3 py-2"
+                />
+              </label>
+              <div className="grid grid-cols-2 gap-3">
+                <label className="block">
+                  <span className="type-caption text-text-muted">Slot duration (min)</span>
+                  <input
+                    type="number"
+                    value={slotDuration}
+                    onChange={(e) => setSlotDuration(Number(e.target.value))}
+                    className="mt-1 w-full rounded-card border border-border-hairline bg-navy-deep/60 px-3 py-2"
+                  />
+                </label>
+                <label className="block">
+                  <span className="type-caption text-text-muted">Buffer (min)</span>
+                  <input
+                    type="number"
+                    value={bufferMinutes}
+                    onChange={(e) => setBufferMinutes(Number(e.target.value))}
+                    className="mt-1 w-full rounded-card border border-border-hairline bg-navy-deep/60 px-3 py-2"
+                  />
+                </label>
+              </div>
+              <label className="block">
+                <span className="type-caption text-text-muted">Reminder hours before</span>
                 <input
                   type="number"
                   value={reminderHours}
@@ -250,9 +343,7 @@ export function AppointmentsPage() {
                 />
               </label>
               <label className="block">
-                <span className="text-text-muted text-xs">
-                  Services (one per line: Name:minutes)
-                </span>
+                <span className="type-caption text-text-muted">Services (one per line: Name:minutes)</span>
                 <textarea
                   value={servicesText}
                   onChange={(e) => setServicesText(e.target.value)}
@@ -260,16 +351,20 @@ export function AppointmentsPage() {
                   className="mt-1 w-full rounded-card border border-border-hairline bg-navy-deep/60 px-3 py-2 font-mono text-xs"
                 />
               </label>
-              <p className="text-xs text-text-muted">
-                Reminders sent via WhatsApp + SMS · appointments sync to Google Calendar
+              <p className="type-caption text-text-muted">
+                Reminders via WhatsApp + SMS · syncs to Google Calendar when connected
               </p>
-              <Btn onClick={() => saveSettings.mutate()} disabled={saveSettings.isPending}>
+              <Btn
+                data-testid="appointments-save-settings"
+                onClick={() => saveSettings.mutate()}
+                disabled={saveSettings.isPending}
+              >
                 {saveSettings.isPending ? "Saving…" : "Save settings"}
               </Btn>
             </div>
           )}
         </Panel>
       )}
-    </div>
+    </RunPageShell>
   );
 }

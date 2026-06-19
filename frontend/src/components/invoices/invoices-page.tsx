@@ -16,7 +16,14 @@ import type {
 import { Panel } from "@/components/ui/panel";
 import { Btn } from "@/components/ui/btn";
 import { EmptyState } from "@/components/ui/empty-state";
+import { QueryError } from "@/components/ui/query-error";
+import { Table } from "@/components/ui/table";
+import { Badge } from "@/components/ui/badge";
+import { RunPageShell } from "@/components/run/run-page-shell";
+import { useConfirm } from "@/components/ui/modal";
 import { PanelSkeleton } from "@/components/ui/skeleton";
+import { apiUrl } from "@/lib/api-base";
+import { authHeaders } from "@/lib/auth-token";
 import { cn } from "@/lib/cn";
 
 const TABS = ["Invoices", "Estimates", "Payments"] as const;
@@ -156,6 +163,7 @@ export function InvoicesPage() {
   const { clientId } = useClient();
   const { toast } = useToast();
   const queryClient = useQueryClient();
+  const confirm = useConfirm();
   const [tab, setTab] = useState<(typeof TABS)[number]>("Invoices");
   const [editing, setEditing] = useState<"invoice" | "estimate" | null>(null);
   const [editId, setEditId] = useState<string | null>(null);
@@ -190,7 +198,7 @@ export function InvoicesPage() {
     enabled: !!clientId,
   });
 
-  const { data: invoices, isLoading: invoicesLoading } = useQuery({
+  const { data: invoices, isLoading: invoicesLoading, isError: invoicesError, refetch: refetchInvoices } = useQuery({
     queryKey: ["invoices", clientId],
     queryFn: async () => {
       const { data } = await api.get<Paginated<Invoice>>("/invoices", {
@@ -220,7 +228,7 @@ export function InvoicesPage() {
       });
       return data;
     },
-    enabled: !!clientId && tab === "Payments",
+    enabled: !!clientId,
   });
 
   const resetForm = () => {
@@ -355,6 +363,47 @@ export function InvoicesPage() {
     setValidUntil(est.validUntil.slice(0, 10));
   };
 
+  const downloadPdf = async (type: "invoice" | "estimate", id: string, number: string) => {
+    try {
+      const path = type === "invoice" ? `/api/invoices/${id}/pdf` : `/api/estimates/${id}/pdf`;
+      const res = await fetch(apiUrl(path), { credentials: "include", headers: authHeaders() });
+      if (!res.ok) throw new Error("PDF download failed");
+      const blob = await res.blob();
+      const url = URL.createObjectURL(blob);
+      const a = document.createElement("a");
+      a.href = url;
+      a.download = `${type}-${number}.pdf`;
+      a.click();
+      URL.revokeObjectURL(url);
+      toast("PDF downloaded", "success");
+    } catch (e) {
+      toast(getErrorMessage(e), "error");
+    }
+  };
+
+  const createPaymentLink = useMutation({
+    mutationFn: async (id: string) => {
+      const { data } = await api.post<{ paymentLink: string }>(`/invoices/${id}/payment-link`, {
+        paymentProvider: "razorpay",
+      });
+      return data;
+    },
+    onSuccess: () => {
+      toast("Payment link created", "success");
+      queryClient.invalidateQueries({ queryKey: ["invoices", clientId] });
+    },
+    onError: (e) => toast(getErrorMessage(e), "error"),
+  });
+
+  const handleMarkPaid = async (inv: Invoice) => {
+    const ok = await confirm({
+      title: "Mark as paid?",
+      message: `Mark ${inv.invoiceNumber} as paid manually? Webhook-verified payments auto-update status.`,
+      confirmLabel: "Mark paid",
+    });
+    if (ok) markPaid.mutate(inv._id);
+  };
+
   if (!clientId) {
     return (
       <EmptyState title="Select a client" description="Choose a client to manage invoices." />
@@ -362,31 +411,49 @@ export function InvoicesPage() {
   }
 
   return (
-    <div className="space-y-6">
-      <div className="flex flex-wrap gap-2">
-        {TABS.map((t) => (
-          <button
-            key={t}
-            type="button"
-            onClick={() => {
-              setTab(t);
-              resetForm();
-            }}
-            className={cn(
-              "rounded-card px-4 py-2 text-sm font-medium",
-              tab === t
-                ? "bg-accent-royal/20 text-accent-cyan border border-accent-royal/30"
-                : "text-text-secondary border border-transparent"
-            )}
-          >
-            {t}
-          </button>
-        ))}
-      </div>
+    <RunPageShell
+      testId="invoices-page"
+      title="Invoices"
+      subtitle="Invoices, estimates, premium PDFs, payment links, and webhook-verified status"
+      toolbar={
+        <div className="inline-flex rounded-full border border-border-hairline bg-navy-deep/60 p-0.5">
+          {TABS.map((t) => (
+            <button
+              key={t}
+              type="button"
+              data-testid={`invoices-tab-${t.toLowerCase()}`}
+              onClick={() => {
+                setTab(t);
+                resetForm();
+              }}
+              className={cn(
+                "interactive rounded-full px-3 py-1.5 type-caption",
+                tab === t ? "bg-accent-royal/20 text-text-primary" : "text-text-muted"
+              )}
+            >
+              {t}
+            </button>
+          ))}
+        </div>
+      }
+    >
+      {(tab === "Invoices" || tab === "Estimates") && stats && (
+        <div className="grid gap-4 sm:grid-cols-3">
+          <Panel title="Outstanding">
+            <p className="font-heading text-2xl text-accent-cyan">{fmtInr(stats.totalOutstanding ?? 0)}</p>
+          </Panel>
+          <Panel title="Overdue">
+            <p className="font-heading text-2xl text-status-red">{stats.overdueCount ?? 0}</p>
+          </Panel>
+          <Panel title="Paid this month">
+            <p className="font-heading text-2xl text-status-green">{fmtInr(stats.totalPaidMonth ?? 0)}</p>
+          </Panel>
+        </div>
+      )}
 
       {(tab === "Invoices" || tab === "Estimates") && (
         <div className="flex flex-wrap gap-2">
-          {!editing && (
+          {!editing && (tab === "Invoices" || tab === "Estimates") && (
             <Btn
               onClick={() => {
                 resetForm();
@@ -487,56 +554,77 @@ export function InvoicesPage() {
         <>
           {invoicesLoading ? (
             <PanelSkeleton />
+          ) : invoicesError ? (
+            <QueryError onRetry={() => refetchInvoices()} />
           ) : !invoices?.length ? (
             <EmptyState title="No invoices" description="Create your first invoice with GST." />
           ) : (
-            <div className="space-y-2">
-              {invoices.map((inv) => (
-                <div
-                  key={inv._id}
-                  className="rounded-card border border-border-hairline bg-navy-deep/40 p-4 flex flex-wrap items-center justify-between gap-3"
-                >
-                  <div>
-                    <p className="font-medium text-sm">{inv.invoiceNumber}</p>
-                    <p className="text-xs text-text-muted">
-                      {inv.contactName} · {fmtInr(inv.amount)} · due{" "}
-                      {new Date(inv.dueDate).toLocaleDateString()}
-                    </p>
-                    <p className={cn("text-xs capitalize mt-0.5", STATUS_COLORS[inv.status])}>
-                      {inv.status}
-                    </p>
-                  </div>
-                  <div className="flex flex-wrap gap-2">
-                    <Btn variant="ghost" onClick={() => startEditInvoice(inv)}>
-                      Edit
-                    </Btn>
-                    <Btn
-                      variant="ghost"
-                      onClick={() =>
-                        setSendTarget({ type: "invoice", id: inv._id })
+            <Table
+              data={invoices}
+              keyFn={(inv) => inv._id}
+              stickyHeader
+              columns={[
+                { key: "num", header: "Invoice", render: (inv) => inv.invoiceNumber },
+                { key: "contact", header: "Contact", render: (inv) => inv.contactName ?? "—" },
+                { key: "amount", header: "Amount", render: (inv) => fmtInr(inv.amount) },
+                {
+                  key: "due",
+                  header: "Due",
+                  render: (inv) => new Date(inv.dueDate).toLocaleDateString(),
+                },
+                {
+                  key: "status",
+                  header: "Status",
+                  render: (inv) => (
+                    <Badge
+                      variant={
+                        inv.status === "paid"
+                          ? "success"
+                          : inv.status === "overdue"
+                            ? "danger"
+                            : inv.status === "sent"
+                              ? "info"
+                              : "muted"
                       }
                     >
-                      Send
-                    </Btn>
-                    {inv.paymentLink && (
-                      <a
-                        href={inv.paymentLink}
-                        target="_blank"
-                        rel="noreferrer"
-                        className="text-xs text-accent-cyan self-center px-2"
-                      >
-                        Pay link
-                      </a>
-                    )}
-                    {inv.status !== "paid" && (
-                      <Btn variant="ghost" onClick={() => markPaid.mutate(inv._id)}>
-                        Mark paid
+                      {inv.status}
+                    </Badge>
+                  ),
+                },
+                {
+                  key: "actions",
+                  header: "",
+                  render: (inv) => (
+                    <div className="flex flex-wrap gap-1 justify-end">
+                      <Btn variant="ghost" className="text-xs" onClick={() => startEditInvoice(inv)}>
+                        Edit
                       </Btn>
-                    )}
-                  </div>
-                </div>
-              ))}
-            </div>
+                      <Btn variant="ghost" className="text-xs" onClick={() => downloadPdf("invoice", inv._id, inv.invoiceNumber)}>
+                        PDF
+                      </Btn>
+                      <Btn variant="ghost" className="text-xs" onClick={() => setSendTarget({ type: "invoice", id: inv._id })}>
+                        Send
+                      </Btn>
+                      {!inv.paymentLink && inv.status !== "paid" && (
+                        <Btn variant="ghost" className="text-xs" onClick={() => createPaymentLink.mutate(inv._id)}>
+                          Pay link
+                        </Btn>
+                      )}
+                      {inv.paymentLink && (
+                        <a href={inv.paymentLink} target="_blank" rel="noreferrer" className="text-xs text-accent-cyan self-center px-1">
+                          Open link
+                        </a>
+                      )}
+                      {inv.status !== "paid" && (
+                        <Btn variant="ghost" className="text-xs" onClick={() => handleMarkPaid(inv)}>
+                          Mark paid
+                        </Btn>
+                      )}
+                    </div>
+                  ),
+                },
+              ]}
+            />
           )}
         </>
       )}
@@ -657,6 +745,6 @@ export function InvoicesPage() {
           </div>
         </div>
       )}
-    </div>
+    </RunPageShell>
   );
 }

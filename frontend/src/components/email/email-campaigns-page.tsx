@@ -6,21 +6,36 @@ import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { api } from "@/lib/api";
 import { useClient } from "@/contexts/client-context";
 import { useToast, getErrorMessage } from "@/contexts/toast-context";
+import { useDebouncedValue } from "@/hooks/use-debounced-value";
+import { usePermissions } from "@/hooks/use-permissions";
 import type {
   AudienceSegment,
+  ContextUsedSummary,
   EmailBlock,
   EmailBlockType,
   EmailCampaign,
+  EmailTemplate,
   EmailWriteResponse,
   Paginated,
   SegmentPreview,
   SubjectLinesResponse,
 } from "@/lib/types";
+import { EngagePageShell } from "@/components/engage/engage-page-shell";
 import { Panel } from "@/components/ui/panel";
+import { ContextUsedExpander } from "@/components/ai/context-used-expander";
 import { Btn } from "@/components/ui/btn";
+import { Badge } from "@/components/ui/badge";
 import { KpiCard } from "@/components/ui/kpi-card";
 import { EmptyState } from "@/components/ui/empty-state";
 import { PanelSkeleton } from "@/components/ui/skeleton";
+import { QueryError } from "@/components/ui/query-error";
+import { ListToolbar } from "@/components/ui/list-toolbar";
+import { Table } from "@/components/ui/table";
+import { useConfirm, Modal } from "@/components/ui/modal";
+import {
+  optimisticListUpdate,
+  rollbackListUpdate,
+} from "@/lib/optimistic-mutation";
 import { cn } from "@/lib/cn";
 
 const BLOCK_TYPES: EmailBlockType[] = ["header", "text", "button", "image", "divider"];
@@ -112,6 +127,8 @@ export function EmailCampaignsPage() {
   const { clientId } = useClient();
   const { toast } = useToast();
   const queryClient = useQueryClient();
+  const confirm = useConfirm();
+  const { canWrite, canManage } = usePermissions();
   const [tab, setTab] = useState<(typeof TABS)[number]>("Builder");
   const [selectedId, setSelectedId] = useState<string | null>(null);
   const [name, setName] = useState("");
@@ -122,11 +139,46 @@ export function EmailCampaignsPage() {
   const [selectedBlockId, setSelectedBlockId] = useState<string | null>(null);
   const [writeGoal, setWriteGoal] = useState("");
   const [subjectVariants, setSubjectVariants] = useState<string[]>([]);
+  const [aiContextUsed, setAiContextUsed] = useState<ContextUsedSummary | null>(null);
+  const [search, setSearch] = useState("");
+  const [statusFilter, setStatusFilter] = useState("");
+  const [sendApprovalOpen, setSendApprovalOpen] = useState(false);
+  const debouncedSearch = useDebouncedValue(search, 300);
 
-  const { data: campaigns, isLoading } = useQuery({
-    queryKey: ["email-campaigns", clientId],
+  const listKey = ["email-campaigns", clientId] as const;
+
+  const {
+    data: campaigns,
+    isLoading,
+    isError,
+    refetch,
+  } = useQuery({
+    queryKey: listKey,
     queryFn: async () => {
       const { data } = await api.get<Paginated<EmailCampaign>>("/email-campaigns", {
+        params: { clientId, pageSize: 50 },
+      });
+      return data.items;
+    },
+    enabled: !!clientId,
+  });
+
+  const filteredCampaigns = useMemo(() => {
+    let rows = campaigns ?? [];
+    if (statusFilter) rows = rows.filter((c) => c.status === statusFilter);
+    if (debouncedSearch) {
+      const q = debouncedSearch.toLowerCase();
+      rows = rows.filter(
+        (c) => c.name.toLowerCase().includes(q) || c.subject.toLowerCase().includes(q)
+      );
+    }
+    return rows;
+  }, [campaigns, statusFilter, debouncedSearch]);
+
+  const { data: templates } = useQuery({
+    queryKey: ["email-templates", clientId],
+    queryFn: async () => {
+      const { data } = await api.get<Paginated<EmailTemplate>>("/email-templates", {
         params: { clientId, pageSize: 50 },
       });
       return data.items;
@@ -184,11 +236,25 @@ export function EmailCampaignsPage() {
       });
       return data;
     },
+    onMutate: async () => {
+      if (!selected) return;
+      return optimisticListUpdate<EmailCampaign>({
+        queryClient,
+        queryKey: listKey,
+        itemId: selected._id,
+        patch: { name, subject, blocks, segmentId: segmentId || null, status: scheduledAt ? "scheduled" : "draft" },
+      });
+    },
     onSuccess: () => {
       toast("Campaign saved", "success");
-      queryClient.invalidateQueries({ queryKey: ["email-campaigns", clientId] });
     },
-    onError: (e) => toast(getErrorMessage(e)),
+    onError: (e, _v, ctx) => {
+      rollbackListUpdate(queryClient, listKey, ctx?.previous);
+      toast(getErrorMessage(e), "error");
+    },
+    onSettled: () => {
+      queryClient.invalidateQueries({ queryKey: listKey });
+    },
   });
 
   const sendMutation = useMutation({
@@ -200,10 +266,23 @@ export function EmailCampaignsPage() {
     },
     onSuccess: (data: { sent: number; skipped: number }) => {
       toast(`Sent to ${data.sent} contacts`, "success");
-      queryClient.invalidateQueries({ queryKey: ["email-campaigns", clientId] });
+      setSendApprovalOpen(false);
+      queryClient.invalidateQueries({ queryKey: listKey });
       setTab("Results");
     },
-    onError: (e) => toast(getErrorMessage(e)),
+    onError: (e) => toast(getErrorMessage(e), "error"),
+  });
+
+  const deleteMutation = useMutation({
+    mutationFn: async (id: string) => {
+      await api.delete(`/email-campaigns/${id}`);
+    },
+    onSuccess: () => {
+      toast("Campaign deleted", "success");
+      setSelectedId(null);
+      queryClient.invalidateQueries({ queryKey: listKey });
+    },
+    onError: (e) => toast(getErrorMessage(e), "error"),
   });
 
   const writeMutation = useMutation({
@@ -218,6 +297,7 @@ export function EmailCampaignsPage() {
     onSuccess: (data) => {
       if (data.subject) setSubject(data.subject);
       if (data.blocks?.length) setBlocks(data.blocks as EmailBlock[]);
+      setAiContextUsed(data.contextUsed ?? null);
       toast("Email written", "success");
     },
     onError: (e) => toast(getErrorMessage(e)),
@@ -234,6 +314,7 @@ export function EmailCampaignsPage() {
     },
     onSuccess: (data) => {
       setSubjectVariants(data.variants);
+      setAiContextUsed(data.contextUsed ?? null);
       toast("Subject variants ready", "success");
     },
     onError: (e) => toast(getErrorMessage(e)),
@@ -255,56 +336,164 @@ export function EmailCampaignsPage() {
       load(data);
       toast("Campaign created", "success");
     },
-    onError: (e) => toast(getErrorMessage(e)),
+    onError: (e) => toast(getErrorMessage(e), "error"),
   });
 
-  if (!clientId) {
-    return <EmptyState title="No client selected" description="Pick a client for email campaigns." />;
-  }
+  const applyTemplate = (tpl: EmailTemplate) => {
+    setSubject(tpl.subject || subject);
+    if (tpl.blocks?.length) setBlocks(tpl.blocks);
+    toast(`Applied template "${tpl.name}"`, "success");
+  };
+
+  const handleDelete = async () => {
+    if (!selected) return;
+    const ok = await confirm({
+      title: "Delete campaign?",
+      message: `"${selected.name}" will be permanently removed.`,
+      confirmLabel: "Delete",
+      variant: "danger",
+    });
+    if (ok) deleteMutation.mutate(selected._id);
+  };
+
+  const handleSendClick = () => {
+    if (!segmentId) {
+      toast("Select an audience segment first", "error");
+      setTab("Audience");
+      return;
+    }
+    if (!subject.trim()) {
+      toast("Subject line is required", "error");
+      setTab("Builder");
+      return;
+    }
+    setSendApprovalOpen(true);
+  };
 
   const stats = selected?.stats;
   const openRate = stats && stats.sent ? ((stats.opens / stats.sent) * 100).toFixed(1) : "0";
   const clickRate = stats && stats.sent ? ((stats.clicks / stats.sent) * 100).toFixed(1) : "0";
 
+  const statusBadge = (status: string) => {
+    const v = status === "sent" ? "success" : status === "scheduled" ? "info" : "muted";
+    return (
+      <Badge variant={v} size="sm">
+        {status}
+      </Badge>
+    );
+  };
+
   return (
-    <div className="space-y-6" data-testid="email-campaigns-page">
-      <Panel
-        title="Email campaigns"
-        subtitle="Block builder · segments · schedule · opens/clicks tracking"
-        action={
+    <EngagePageShell
+      testId="email-campaigns-page"
+      title="Email campaigns"
+      subtitle="Campaign list, AI composer, templates, audience, schedule, and send approval"
+      action={
+        canWrite ? (
           <div className="flex flex-wrap gap-2">
-            <Btn variant="ghost" className="text-xs" onClick={() => createMutation.mutate()}>+ New</Btn>
-            <Btn className="text-xs" onClick={() => saveMutation.mutate()} disabled={!selected}>Save</Btn>
+            <Btn variant="ghost" size="sm" onClick={() => createMutation.mutate()}>
+              + New
+            </Btn>
+            <Btn size="sm" onClick={() => saveMutation.mutate()} disabled={!selected}>
+              Save
+            </Btn>
             {selected?.status !== "sent" && (
-              <Btn className="text-xs" data-testid="send-campaign-btn" onClick={() => sendMutation.mutate()} disabled={sendMutation.isPending || !segmentId}>
-                {sendMutation.isPending ? "Sending…" : "Send now"}
+              <Btn
+                size="sm"
+                data-testid="send-campaign-btn"
+                onClick={handleSendClick}
+                disabled={sendMutation.isPending || !segmentId}
+              >
+                Review & send
+              </Btn>
+            )}
+            {canManage && selected && (
+              <Btn variant="danger" size="sm" onClick={handleDelete}>
+                Delete
               </Btn>
             )}
           </div>
-        }
-      >
+        ) : undefined
+      }
+      toolbar={
+        <ListToolbar
+          search={search}
+          onSearchChange={setSearch}
+          searchPlaceholder="Search campaigns…"
+          testId="email-campaigns-search"
+          filters={[
+            {
+              id: "status",
+              label: "Status",
+              value: statusFilter,
+              onChange: setStatusFilter,
+              options: [
+                { value: "", label: "All statuses" },
+                { value: "draft", label: "Draft" },
+                { value: "scheduled", label: "Scheduled" },
+                { value: "sent", label: "Sent" },
+              ],
+            },
+          ]}
+        />
+      }
+    >
+      <Panel title={selected?.name ?? "Campaigns"} subtitle="Block builder · segments · schedule · opens/clicks">
         {isLoading ? (
           <PanelSkeleton />
+        ) : isError ? (
+          <QueryError onRetry={() => refetch()} />
         ) : !campaigns?.length ? (
-          <EmptyState title="No campaigns" description="Create your first email campaign." action={<Btn onClick={() => createMutation.mutate()}>Create</Btn>} />
+          <EmptyState
+            title="No campaigns"
+            description="Create your first email campaign."
+            action={canWrite ? <Btn onClick={() => createMutation.mutate()}>Create</Btn> : undefined}
+          />
         ) : (
           <>
-            <div className="mb-4 flex flex-wrap gap-2">
-              {campaigns.map((c) => (
-                <button
-                  key={c._id}
-                  type="button"
-                  onClick={() => load(c)}
-                  className={cn(
-                    "rounded-full border px-3 py-1 text-xs",
-                    selectedId === c._id ? "border-accent-cyan text-accent-cyan" : "border-border-hairline text-text-muted"
-                  )}
-                >
-                  {c.name} · {c.status}
-                </button>
-              ))}
-            </div>
+            <Table<EmailCampaign>
+              data={filteredCampaigns}
+              keyFn={(c) => c._id}
+              stickyHeader
+              emptyMessage="No campaigns match your filters."
+              columns={[
+                {
+                  key: "name",
+                  header: "Campaign",
+                  render: (c) => (
+                    <button
+                      type="button"
+                      className={cn(
+                        "text-left hover:text-accent-cyan",
+                        selectedId === c._id && "font-semibold text-accent-cyan"
+                      )}
+                      onClick={() => load(c)}
+                    >
+                      {c.name}
+                    </button>
+                  ),
+                },
+                { key: "subject", header: "Subject", render: (c) => c.subject || "—" },
+                { key: "status", header: "Status", render: (c) => statusBadge(c.status) },
+                {
+                  key: "sent",
+                  header: "Sent",
+                  render: (c) => c.stats?.sent ?? 0,
+                },
+                {
+                  key: "opens",
+                  header: "Opens",
+                  render: (c) =>
+                    c.stats?.sent
+                      ? `${((c.stats.opens / c.stats.sent) * 100).toFixed(0)}%`
+                      : "—",
+                },
+              ]}
+              className="mb-4"
+            />
 
+            {selected && (
+              <>
             <div className="mb-4 flex gap-1 border-b border-border-hairline">
               {TABS.map((t) => (
                 <button
@@ -324,7 +513,26 @@ export function EmailCampaignsPage() {
             {tab === "Builder" && (
               <div className="grid gap-6 lg:grid-cols-2">
                 <div>
-                  <input value={name} onChange={(e) => setName(e.target.value)} placeholder="Campaign name" className="mb-3 w-full rounded-card border border-border-hairline bg-navy-deep/40 px-3 py-2 text-sm" />
+                  <div className="mb-3 flex flex-wrap items-center gap-2">
+                    <input value={name} onChange={(e) => setName(e.target.value)} placeholder="Campaign name" className="mb-0 flex-1 min-w-[200px] rounded-card border border-border-hairline bg-navy-deep/40 px-3 py-2 text-sm" />
+                    {templates && templates.length > 0 && (
+                      <select
+                        className="rounded-card border border-border-hairline bg-navy-deep/40 px-2 py-2 text-xs"
+                        defaultValue=""
+                        data-testid="email-template-picker"
+                        onChange={(e) => {
+                          const tpl = templates.find((t) => t._id === e.target.value);
+                          if (tpl) applyTemplate(tpl);
+                          e.target.value = "";
+                        }}
+                      >
+                        <option value="">Apply template…</option>
+                        {templates.map((t) => (
+                          <option key={t._id} value={t._id}>{t.name}</option>
+                        ))}
+                      </select>
+                    )}
+                  </div>
                   <div className="mb-3 flex gap-2">
                     <input value={subject} onChange={(e) => setSubject(e.target.value)} placeholder="Subject line" className="flex-1 rounded-card border border-border-hairline bg-navy-deep/40 px-3 py-2 text-sm" data-testid="email-subject" />
                     <Btn variant="ghost" className="text-xs shrink-0" data-testid="subject-variants-btn" onClick={() => subjectsMutation.mutate()} disabled={subjectsMutation.isPending}>
@@ -345,6 +553,7 @@ export function EmailCampaignsPage() {
                     <Btn variant="ghost" className="text-xs" data-testid="write-email-btn" onClick={() => writeMutation.mutate()} disabled={writeMutation.isPending}>
                       {writeMutation.isPending ? "Writing…" : "✨ Write this email"}
                     </Btn>
+                    <ContextUsedExpander contextUsed={aiContextUsed} />
                   </div>
                   <div className="mb-2 flex flex-wrap gap-1">
                     {BLOCK_TYPES.map((t) => (
@@ -432,9 +641,42 @@ export function EmailCampaignsPage() {
                 </div>
               </div>
             )}
+              </>
+            )}
           </>
         )}
       </Panel>
-    </div>
+
+      <Modal
+        open={sendApprovalOpen}
+        onClose={() => setSendApprovalOpen(false)}
+        title="Send approval"
+        size="md"
+        footer={
+          <div className="flex justify-end gap-2">
+            <Btn variant="ghost" onClick={() => setSendApprovalOpen(false)}>Cancel</Btn>
+            <Btn
+              data-testid="confirm-send-campaign-btn"
+              onClick={() => sendMutation.mutate()}
+              disabled={sendMutation.isPending}
+            >
+              {sendMutation.isPending ? "Sending…" : "Approve & send"}
+            </Btn>
+          </div>
+        }
+      >
+        <div className="space-y-3 text-sm">
+          <p><strong>Campaign:</strong> {name}</p>
+          <p><strong>Subject:</strong> {subject}</p>
+          <p><strong>Audience:</strong> {segmentPreview?.count ?? "…"} recipients</p>
+          {scheduledAt && (
+            <p><strong>Scheduled:</strong> {new Date(scheduledAt).toLocaleString("en-IN")}</p>
+          )}
+          <p className="type-caption text-text-muted">
+            Marketing emails require consent. Unsubscribed contacts are excluded automatically.
+          </p>
+        </div>
+      </Modal>
+    </EngagePageShell>
   );
 }

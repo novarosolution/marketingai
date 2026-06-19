@@ -5,6 +5,8 @@ import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { api } from "@/lib/api";
 import { useClient } from "@/contexts/client-context";
 import { useToast, getErrorMessage } from "@/contexts/toast-context";
+import { useDebouncedValue } from "@/hooks/use-debounced-value";
+import { usePermissions } from "@/hooks/use-permissions";
 import type {
   AudienceSegment,
   DraftReplyResponse,
@@ -14,10 +16,15 @@ import type {
   WhatsAppTemplate,
   WriteBroadcastResponse,
 } from "@/lib/types";
+import { EngagePageShell } from "@/components/engage/engage-page-shell";
 import { Panel } from "@/components/ui/panel";
 import { Btn } from "@/components/ui/btn";
+import { Badge } from "@/components/ui/badge";
 import { EmptyState } from "@/components/ui/empty-state";
 import { PanelSkeleton } from "@/components/ui/skeleton";
+import { QueryError } from "@/components/ui/query-error";
+import { ListToolbar } from "@/components/ui/list-toolbar";
+import { useConfirm, Modal } from "@/components/ui/modal";
 import { cn } from "@/lib/cn";
 
 type ChannelFilter = "all" | "whatsapp" | "sms";
@@ -30,21 +37,33 @@ export function InboxPage() {
   const { clientId } = useClient();
   const { toast } = useToast();
   const queryClient = useQueryClient();
+  const confirm = useConfirm();
+  const { canWrite } = usePermissions();
   const bottomRef = useRef<HTMLDivElement>(null);
 
   const [filter, setFilter] = useState<ChannelFilter>("all");
+  const [search, setSearch] = useState("");
   const [selected, setSelected] = useState<{ contactId: string; channel: string } | null>(null);
   const [draft, setDraft] = useState("");
+  const [aiDrafted, setAiDrafted] = useState(false);
   const [showBroadcast, setShowBroadcast] = useState(false);
   const [broadcastBody, setBroadcastBody] = useState("");
   const [broadcastChannel, setBroadcastChannel] = useState<"whatsapp" | "sms">("whatsapp");
   const [broadcastSegmentId, setBroadcastSegmentId] = useState("");
   const [broadcastOffer, setBroadcastOffer] = useState("");
+  const debouncedSearch = useDebouncedValue(search, 300);
 
   const channelParam = filter === "all" ? undefined : filter;
+  const threadsKey = ["message-threads", clientId, filter] as const;
+  const messagesKey = ["messages", clientId, selected?.contactId, selected?.channel] as const;
 
-  const { data: threads, isLoading: threadsLoading } = useQuery({
-    queryKey: ["message-threads", clientId, filter],
+  const {
+    data: threads,
+    isLoading: threadsLoading,
+    isError: threadsError,
+    refetch: refetchThreads,
+  } = useQuery({
+    queryKey: threadsKey,
     queryFn: async () => {
       const { data } = await api.get<MessageThread[]>("/messages/threads", {
         params: { clientId, ...(channelParam ? { channel: channelParam } : {}) },
@@ -54,8 +73,25 @@ export function InboxPage() {
     enabled: !!clientId,
   });
 
-  const { data: messages, isLoading: messagesLoading } = useQuery({
-    queryKey: ["messages", clientId, selected?.contactId, selected?.channel],
+  const filteredThreads = useMemo(() => {
+    if (!threads) return [];
+    if (!debouncedSearch) return threads;
+    const q = debouncedSearch.toLowerCase();
+    return threads.filter(
+      (t) =>
+        t.contactName.toLowerCase().includes(q) ||
+        t.lastBody.toLowerCase().includes(q) ||
+        t.phone.includes(q)
+    );
+  }, [threads, debouncedSearch]);
+
+  const {
+    data: messages,
+    isLoading: messagesLoading,
+    isError: messagesError,
+    refetch: refetchMessages,
+  } = useQuery({
+    queryKey: messagesKey,
     queryFn: async () => {
       const { data } = await api.get<Paginated<Message>>("/messages", {
         params: {
@@ -126,13 +162,35 @@ export function InboxPage() {
       }, { params: { clientId } });
       return data;
     },
+    onMutate: async (body) => {
+      await queryClient.cancelQueries({ queryKey: messagesKey });
+      const previous = queryClient.getQueryData<Message[]>(messagesKey);
+      const optimistic: Message = {
+        _id: `opt_${Date.now()}`,
+        clientId: clientId!,
+        contactId: selected!.contactId,
+        channel: selected!.channel as Message["channel"],
+        direction: "outbound",
+        body,
+        status: "sending",
+        createdAt: new Date().toISOString(),
+      };
+      if (previous) {
+        queryClient.setQueryData<Message[]>(messagesKey, [...previous, optimistic]);
+      }
+      return { previous };
+    },
     onSuccess: () => {
       setDraft("");
-      queryClient.invalidateQueries({ queryKey: ["messages", clientId] });
-      queryClient.invalidateQueries({ queryKey: ["message-threads", clientId] });
+      setAiDrafted(false);
+      queryClient.invalidateQueries({ queryKey: messagesKey });
+      queryClient.invalidateQueries({ queryKey: threadsKey });
       toast("Message sent", "success");
     },
-    onError: (e) => toast(getErrorMessage(e), "error"),
+    onError: (e, _v, ctx) => {
+      if (ctx?.previous) queryClient.setQueryData(messagesKey, ctx.previous);
+      toast(getErrorMessage(e), "error");
+    },
   });
 
   const draftReplyMutation = useMutation({
@@ -146,7 +204,8 @@ export function InboxPage() {
     },
     onSuccess: (data) => {
       setDraft(data.reply);
-      toast("AI draft ready", "success");
+      setAiDrafted(true);
+      toast("AI draft ready — review before sending", "success");
     },
     onError: (e) => toast(getErrorMessage(e), "error"),
   });
@@ -193,49 +252,74 @@ export function InboxPage() {
     [threads, selected]
   );
 
-  const handleSend = useCallback(() => {
+  const handleSend = useCallback(async () => {
     if (!draft.trim() || !selected) return;
-    sendMutation.mutate(draft.trim());
-  }, [draft, selected, sendMutation]);
+    const ok = await confirm({
+      title: aiDrafted ? "Send AI-drafted reply?" : "Send message?",
+      message: aiDrafted
+        ? "Review the AI suggestion before sending. This will go to the contact immediately."
+        : "This message will be sent immediately.",
+      confirmLabel: "Send",
+    });
+    if (ok) sendMutation.mutate(draft.trim());
+  }, [draft, selected, sendMutation, confirm, aiDrafted]);
 
-  if (!clientId) {
-    return <EmptyState title="Select a client" description="Choose a client to view the inbox." />;
-  }
+  const handleBroadcast = async () => {
+    const seg = segments?.find((s) => s._id === broadcastSegmentId);
+    const ok = await confirm({
+      title: "Send broadcast?",
+      message: `Send to segment "${seg?.name ?? "selected"}" via ${broadcastChannel.toUpperCase()}. Only consented contacts receive messages.`,
+      confirmLabel: "Send broadcast",
+      variant: "danger",
+    });
+    if (ok) broadcastMutation.mutate();
+  };
 
   return (
-    <div className="space-y-4">
-      <div className="flex flex-wrap items-center justify-between gap-3">
-        <div className="flex gap-2">
-          {(["all", "whatsapp", "sms"] as ChannelFilter[]).map((f) => (
-            <button
-              key={f}
-              type="button"
-              onClick={() => setFilter(f)}
-              className={cn(
-                "rounded-card px-3 py-1.5 text-sm capitalize",
-                filter === f
-                  ? "bg-accent-royal/20 text-text-primary border border-accent-royal/40"
-                  : "text-text-secondary hover:text-text-primary"
-              )}
-            >
-              {f === "all" ? "All channels" : f}
-            </button>
-          ))}
-        </div>
-        <Btn variant="ghost" onClick={() => setShowBroadcast(true)}>
-          Broadcast to segment
-        </Btn>
-      </div>
-
-      <div className="grid gap-4 lg:grid-cols-[320px_1fr]">
+    <EngagePageShell
+      testId="inbox-page"
+      title="Unified inbox"
+      subtitle="WhatsApp, SMS, and social threads — AI drafts require approval before send"
+      action={
+        canWrite ? (
+          <Btn variant="ghost" size="sm" data-testid="inbox-broadcast-btn" onClick={() => setShowBroadcast(true)}>
+            Broadcast
+          </Btn>
+        ) : undefined
+      }
+      toolbar={
+        <ListToolbar
+          search={search}
+          onSearchChange={setSearch}
+          searchPlaceholder="Search conversations…"
+          testId="inbox-search"
+          filters={[
+            {
+              id: "channel",
+              label: "Channel",
+              value: filter,
+              onChange: (v) => setFilter(v as ChannelFilter),
+              options: [
+                { value: "all", label: "All channels" },
+                { value: "whatsapp", label: "WhatsApp" },
+                { value: "sms", label: "SMS" },
+              ],
+            },
+          ]}
+        />
+      }
+    >
+      <div className="grid gap-4 lg:grid-cols-[320px_1fr]" data-testid="inbox-layout">
         <Panel className="max-h-[70vh] overflow-y-auto p-0">
           {threadsLoading ? (
             <PanelSkeleton rows={6} />
-          ) : !threads?.length ? (
+          ) : threadsError ? (
+            <QueryError onRetry={() => refetchThreads()} />
+          ) : !filteredThreads.length ? (
             <EmptyState title="No conversations" description="Inbound WhatsApp and SMS will appear here." />
           ) : (
-            <ul>
-              {threads.map((t) => {
+            <ul data-testid="inbox-thread-list">
+              {filteredThreads.map((t) => {
                 const active =
                   selected?.contactId === t.contactId && selected?.channel === t.channel;
                 return (
@@ -262,9 +346,9 @@ export function InboxPage() {
                         <div className="flex items-center justify-between gap-2">
                           <p className="truncate font-medium text-text-primary">{t.contactName}</p>
                           {t.unread > 0 && (
-                            <span className="rounded-full bg-accent-royal px-1.5 py-0.5 text-[10px] text-white">
+                            <Badge variant="accent" size="sm">
                               {t.unread}
-                            </span>
+                            </Badge>
                           )}
                         </div>
                         <p className="truncate text-xs text-text-muted">{t.lastBody}</p>
@@ -277,7 +361,7 @@ export function InboxPage() {
           )}
         </Panel>
 
-        <Panel className="flex min-h-[70vh] flex-col">
+        <Panel className="flex min-h-[70vh] flex-col" data-testid="inbox-conversation">
           {!selected ? (
             <EmptyState
               title="Select a conversation"
@@ -291,12 +375,19 @@ export function InboxPage() {
                 </p>
                 <p className="text-xs text-text-muted">
                   {channelBadge(selected.channel)} · {activeThread?.phone}
+                  {activeThread && activeThread.unread > 0 && (
+                    <Badge variant="warning" size="sm" className="ml-2">
+                      {activeThread.unread} unread
+                    </Badge>
+                  )}
                 </p>
               </div>
 
               <div className="flex-1 space-y-3 overflow-y-auto py-4">
                 {messagesLoading ? (
                   <PanelSkeleton rows={4} />
+                ) : messagesError ? (
+                  <QueryError onRetry={() => refetchMessages()} />
                 ) : (
                   messages?.map((m) => (
                     <div
@@ -325,11 +416,18 @@ export function InboxPage() {
               </div>
 
               <div className="border-t border-border-hairline pt-3 space-y-2">
+                {aiDrafted && (
+                  <p className="type-caption text-status-amber">AI draft — review and approve before sending</p>
+                )}
                 <textarea
                   value={draft}
-                  onChange={(e) => setDraft(e.target.value)}
+                  onChange={(e) => {
+                    setDraft(e.target.value);
+                    setAiDrafted(false);
+                  }}
                   rows={3}
                   placeholder="Type a reply…"
+                  data-testid="inbox-compose"
                   className="w-full rounded-card border border-border-hairline bg-navy-base/40 px-3 py-2 text-sm"
                   onKeyDown={(e) => {
                     if (e.key === "Enter" && (e.metaKey || e.ctrlKey)) handleSend();
@@ -338,12 +436,14 @@ export function InboxPage() {
                 <div className="flex flex-wrap gap-2">
                   <Btn
                     variant="ghost"
+                    data-testid="inbox-ai-draft-btn"
                     onClick={() => draftReplyMutation.mutate()}
                     disabled={draftReplyMutation.isPending}
                   >
-                    {draftReplyMutation.isPending ? "Drafting…" : "Draft a reply"}
+                    {draftReplyMutation.isPending ? "Drafting…" : "✨ Draft reply"}
                   </Btn>
                   <Btn
+                    data-testid="inbox-send-btn"
                     onClick={handleSend}
                     disabled={!draft.trim() || sendMutation.isPending}
                   >
@@ -356,74 +456,77 @@ export function InboxPage() {
         </Panel>
       </div>
 
-      {showBroadcast && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/60 p-4">
-          <Panel className="w-full max-w-lg space-y-4">
-            <h2 className="font-heading text-lg font-semibold">Broadcast (DPDP consent required)</h2>
-            <p className="text-xs text-text-muted">
-              Only contacts with marketing + channel consent receive messages.
-            </p>
-            <select
-              value={broadcastChannel}
-              onChange={(e) => setBroadcastChannel(e.target.value as "whatsapp" | "sms")}
-              className="w-full rounded-card border border-border-hairline bg-navy-base/40 px-3 py-2 text-sm"
-            >
-              <option value="whatsapp">WhatsApp</option>
-              <option value="sms">SMS</option>
-            </select>
-            <select
-              value={broadcastSegmentId}
-              onChange={(e) => setBroadcastSegmentId(e.target.value)}
-              className="w-full rounded-card border border-border-hairline bg-navy-base/40 px-3 py-2 text-sm"
-            >
-              <option value="">Select segment…</option>
-              {segments?.map((s) => (
-                <option key={s._id} value={s._id}>
-                  {s.name}
-                </option>
-              ))}
-            </select>
-            <input
-              value={broadcastOffer}
-              onChange={(e) => setBroadcastOffer(e.target.value)}
-              placeholder="Offer for AI (e.g. 20% off Meta ads audit)"
-              className="w-full rounded-card border border-border-hairline bg-navy-base/40 px-3 py-2 text-sm"
-            />
+      <Modal
+        open={showBroadcast}
+        onClose={() => setShowBroadcast(false)}
+        title="Broadcast (DPDP consent required)"
+        size="lg"
+        footer={
+          <div className="flex justify-end gap-2">
+            <Btn variant="ghost" onClick={() => setShowBroadcast(false)}>Cancel</Btn>
             <Btn
-              variant="ghost"
-              onClick={() => writeBroadcastMutation.mutate()}
-              disabled={!broadcastOffer.trim() || writeBroadcastMutation.isPending}
+              data-testid="inbox-broadcast-send-btn"
+              onClick={handleBroadcast}
+              disabled={
+                !broadcastSegmentId || !broadcastBody.trim() || broadcastMutation.isPending
+              }
             >
-              Write a broadcast for offer
+              {broadcastMutation.isPending ? "Sending…" : "Send broadcast"}
             </Btn>
-            <textarea
-              value={broadcastBody}
-              onChange={(e) => setBroadcastBody(e.target.value)}
-              rows={4}
-              placeholder="Broadcast message — use {{name}} for personalization"
-              className="w-full rounded-card border border-border-hairline bg-navy-base/40 px-3 py-2 text-sm"
-            />
-            {waTemplates?.length ? (
-              <p className="text-xs text-text-muted">
-                Approved WA templates: {waTemplates.map((t) => t.name).join(", ")}
-              </p>
-            ) : null}
-            <div className="flex justify-end gap-2">
-              <Btn variant="ghost" onClick={() => setShowBroadcast(false)}>
-                Cancel
-              </Btn>
-              <Btn
-                onClick={() => broadcastMutation.mutate()}
-                disabled={
-                  !broadcastSegmentId || !broadcastBody.trim() || broadcastMutation.isPending
-                }
-              >
-                {broadcastMutation.isPending ? "Sending…" : "Send broadcast"}
-              </Btn>
-            </div>
-          </Panel>
+          </div>
+        }
+      >
+        <div className="space-y-3">
+          <p className="type-caption text-text-muted">
+            Only contacts with marketing + channel consent receive messages.
+          </p>
+          <select
+            value={broadcastChannel}
+            onChange={(e) => setBroadcastChannel(e.target.value as "whatsapp" | "sms")}
+            className="w-full rounded-card border border-border-hairline bg-navy-base/40 px-3 py-2 text-sm"
+          >
+            <option value="whatsapp">WhatsApp</option>
+            <option value="sms">SMS</option>
+          </select>
+          <select
+            value={broadcastSegmentId}
+            onChange={(e) => setBroadcastSegmentId(e.target.value)}
+            className="w-full rounded-card border border-border-hairline bg-navy-base/40 px-3 py-2 text-sm"
+          >
+            <option value="">Select segment…</option>
+            {segments?.map((s) => (
+              <option key={s._id} value={s._id}>
+                {s.name}
+              </option>
+            ))}
+          </select>
+          <input
+            value={broadcastOffer}
+            onChange={(e) => setBroadcastOffer(e.target.value)}
+            placeholder="Offer for AI (e.g. 20% off Meta ads audit)"
+            className="w-full rounded-card border border-border-hairline bg-navy-base/40 px-3 py-2 text-sm"
+          />
+          <Btn
+            variant="ghost"
+            onClick={() => writeBroadcastMutation.mutate()}
+            disabled={!broadcastOffer.trim() || writeBroadcastMutation.isPending}
+          >
+            Write a broadcast for offer
+          </Btn>
+          <textarea
+            value={broadcastBody}
+            onChange={(e) => setBroadcastBody(e.target.value)}
+            rows={4}
+            placeholder="Broadcast message — use {{name}} for personalization"
+            className="w-full rounded-card border border-border-hairline bg-navy-base/40 px-3 py-2 text-sm"
+          />
+          {waTemplates?.length ? (
+            <p className="text-xs text-text-muted">
+              Approved WA templates: {waTemplates.map((t) => t.name).join(", ")}
+            </p>
+          ) : null}
         </div>
-      )}
-    </div>
+      </Modal>
+    </EngagePageShell>
   );
 }

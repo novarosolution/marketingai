@@ -1,19 +1,25 @@
 "use client";
 
-import { useState } from "react";
+import { useMemo, useState } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { motion } from "framer-motion";
 import { api } from "@/lib/api";
 import { useClient } from "@/contexts/client-context";
 import { useToast, getErrorMessage } from "@/contexts/toast-context";
+import { useDebouncedValue } from "@/hooks/use-debounced-value";
 import type { Campaign, CampaignBrief, Paginated } from "@/lib/types";
 import { formatINR, formatNumber } from "@/lib/format";
+import { GrowPageShell } from "@/components/grow/grow-page-shell";
 import { Panel } from "@/components/ui/panel";
 import { Btn } from "@/components/ui/btn";
 import { Chip } from "@/components/ui/chip";
 import { EmptyState } from "@/components/ui/empty-state";
 import { Markdown } from "@/components/ui/markdown";
 import { PanelSkeleton } from "@/components/ui/skeleton";
+import { QueryError } from "@/components/ui/query-error";
+import { ListToolbar } from "@/components/ui/list-toolbar";
+import { Table } from "@/components/ui/table";
+import { KpiCard } from "@/components/ui/kpi-card";
 
 export function CampaignsPage() {
   const { clientId, client } = useClient();
@@ -21,8 +27,16 @@ export function CampaignsPage() {
   const queryClient = useQueryClient();
   const [goal, setGoal] = useState("");
   const [brief, setBrief] = useState<CampaignBrief | null>(null);
+  const [search, setSearch] = useState("");
+  const [statusFilter, setStatusFilter] = useState("");
+  const debouncedSearch = useDebouncedValue(search, 300);
 
-  const { data: campaigns, isLoading } = useQuery({
+  const {
+    data: campaigns,
+    isLoading,
+    isError,
+    refetch,
+  } = useQuery({
     queryKey: ["campaigns", clientId],
     queryFn: async () => {
       const { data } = await api.get<Paginated<Campaign>>("/campaigns", {
@@ -32,6 +46,27 @@ export function CampaignsPage() {
     },
     enabled: !!clientId,
   });
+
+  const filtered = useMemo(() => {
+    let rows = campaigns ?? [];
+    if (statusFilter) rows = rows.filter((c) => c.status === statusFilter);
+    if (debouncedSearch) {
+      const q = debouncedSearch.toLowerCase();
+      rows = rows.filter(
+        (c) => c.name.toLowerCase().includes(q) || c.channel.toLowerCase().includes(q)
+      );
+    }
+    return rows;
+  }, [campaigns, statusFilter, debouncedSearch]);
+
+  const totals = useMemo(() => {
+    const rows = campaigns ?? [];
+    return {
+      spend: rows.reduce((s, c) => s + c.spend, 0),
+      leads: rows.reduce((s, c) => s + c.kpis.leads, 0),
+      live: rows.filter((c) => c.status === "live").length,
+    };
+  }, [campaigns]);
 
   const briefMutation = useMutation({
     mutationFn: async () => {
@@ -45,7 +80,7 @@ export function CampaignsPage() {
       setBrief(data);
       toast("Campaign brief generated", "success");
     },
-    onError: (e) => toast(getErrorMessage(e)),
+    onError: (e) => toast(getErrorMessage(e), "error"),
   });
 
   const saveDraftMutation = useMutation({
@@ -70,22 +105,45 @@ export function CampaignsPage() {
       setGoal("");
       queryClient.invalidateQueries({ queryKey: ["campaigns", clientId] });
     },
-    onError: (e) => toast(getErrorMessage(e)),
+    onError: (e) => toast(getErrorMessage(e), "error"),
   });
 
-  if (!clientId) {
-    return (
-      <EmptyState
-        title="No client selected"
-        description="Pick a client from the top bar to view campaigns."
-      />
-    );
-  }
-
   return (
-    <div className="space-y-6">
+    <GrowPageShell
+      testId="campaigns-page"
+      title="Cross-channel campaigns"
+      subtitle="Goals, channels, budget, AI briefs, and results across paid media"
+      toolbar={
+        <ListToolbar
+          search={search}
+          onSearchChange={setSearch}
+          searchPlaceholder="Search campaigns…"
+          testId="campaigns-search"
+          filters={[
+            {
+              id: "status",
+              label: "Status",
+              value: statusFilter,
+              onChange: setStatusFilter,
+              options: [
+                { value: "", label: "All statuses" },
+                { value: "draft", label: "Draft" },
+                { value: "live", label: "Live" },
+                { value: "optimizing", label: "Optimizing" },
+                { value: "ended", label: "Ended" },
+              ],
+            },
+          ]}
+        />
+      }
+    >
+      <div className="grid gap-4 sm:grid-cols-3">
+        <KpiCard label="Total spend" value={totals.spend} format={(n) => formatINR(n, true)} index={0} />
+        <KpiCard label="Total leads" value={totals.leads} index={1} />
+        <KpiCard label="Live campaigns" value={totals.live} index={2} />
+      </div>
+
       <div className="grid gap-6 lg:grid-cols-3">
-        {/* New AI campaign */}
         <Panel
           title="New AI campaign"
           subtitle="Generates a structured brief via backend AI"
@@ -96,10 +154,12 @@ export function CampaignsPage() {
             onChange={(e) => setGoal(e.target.value)}
             placeholder={`e.g. Launch monsoon offer for ${client?.name ?? "client"} on Meta + Google`}
             rows={3}
+            data-testid="campaign-goal-input"
             className="w-full rounded-card border border-border-hairline bg-navy-deep/60 px-3 py-2 text-sm text-text-primary outline-none focus:border-accent-royal/50"
           />
           <Btn
             className="mt-3 w-full"
+            data-testid="campaign-brief-btn"
             disabled={briefMutation.isPending}
             onClick={() => briefMutation.mutate()}
           >
@@ -126,61 +186,60 @@ export function CampaignsPage() {
           )}
         </Panel>
 
-        {/* Campaign grid */}
         <div className="lg:col-span-2">
           {isLoading ? (
             <PanelSkeleton rows={4} />
-          ) : (campaigns ?? []).length === 0 ? (
+          ) : isError ? (
+            <QueryError onRetry={() => refetch()} />
+          ) : !filtered.length ? (
             <EmptyState
-              title="No campaigns yet"
-              description="Generate an AI brief and save it as a draft, or check back after seeding."
+              title={campaigns?.length ? "No matches" : "No campaigns yet"}
+              description="Generate an AI brief and save it as a draft, or adjust filters."
             />
           ) : (
-            <div className="grid gap-4 sm:grid-cols-2">
-              {(campaigns ?? []).map((c, i) => (
-                <motion.div
-                  key={c._id}
-                  initial={{ opacity: 0, y: 8 }}
-                  animate={{ opacity: 1, y: 0 }}
-                  transition={{ delay: i * 0.04 }}
-                  className="glass-card flex flex-col p-5"
-                >
-                  <div className="flex items-start justify-between gap-2">
-                    <h3 className="font-heading text-base font-semibold text-text-primary">
-                      {c.name}
-                    </h3>
-                    <Chip variant={c.status as "live" | "optimizing" | "draft" | "ended"} />
-                  </div>
-                  <p className="mt-1 text-xs capitalize text-text-muted">{c.channel}</p>
-                  <p className="mt-2 line-clamp-2 text-sm text-text-secondary">
-                    {c.objective}
-                  </p>
-                  <div className="mt-4 grid grid-cols-3 gap-2 border-t border-border-hairline pt-4 text-center">
-                    <div>
-                      <p className="text-[10px] uppercase text-text-muted">Spend</p>
-                      <p className="text-sm font-medium text-text-primary">
-                        {formatINR(c.spend, true)}
-                      </p>
-                    </div>
-                    <div>
-                      <p className="text-[10px] uppercase text-text-muted">ROAS</p>
-                      <p className="text-sm font-medium text-text-primary">
-                        {c.kpis.roas.toFixed(2)}x
-                      </p>
-                    </div>
-                    <div>
-                      <p className="text-[10px] uppercase text-text-muted">Leads</p>
-                      <p className="text-sm font-medium text-text-primary">
-                        {formatNumber(c.kpis.leads)}
-                      </p>
-                    </div>
-                  </div>
-                </motion.div>
-              ))}
-            </div>
+            <Panel title="Campaign results" subtitle="Cross-channel performance">
+              <Table<Campaign>
+                data={filtered}
+                keyFn={(c) => c._id}
+                stickyHeader
+                columns={[
+                  { key: "name", header: "Campaign", render: (c) => c.name },
+                  {
+                    key: "channel",
+                    header: "Channel",
+                    render: (c) => <span className="capitalize">{c.channel}</span>,
+                  },
+                  {
+                    key: "status",
+                    header: "Status",
+                    render: (c) => <Chip variant={c.status as "live" | "optimizing" | "draft" | "ended"} />,
+                  },
+                  {
+                    key: "budget",
+                    header: "Budget",
+                    render: (c) => formatINR(c.budget, true),
+                  },
+                  {
+                    key: "spend",
+                    header: "Spend",
+                    render: (c) => formatINR(c.spend, true),
+                  },
+                  {
+                    key: "roas",
+                    header: "ROAS",
+                    render: (c) => `${c.kpis.roas.toFixed(2)}x`,
+                  },
+                  {
+                    key: "leads",
+                    header: "Leads",
+                    render: (c) => formatNumber(c.kpis.leads),
+                  },
+                ]}
+              />
+            </Panel>
           )}
         </div>
       </div>
-    </div>
+    </GrowPageShell>
   );
 }

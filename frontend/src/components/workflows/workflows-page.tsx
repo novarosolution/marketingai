@@ -1,11 +1,13 @@
 "use client";
 
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useMemo, useState } from "react";
 import { Reorder, useDragControls, motion } from "framer-motion";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { api } from "@/lib/api";
 import { useClient } from "@/contexts/client-context";
 import { useToast, getErrorMessage } from "@/contexts/toast-context";
+import { useDebouncedValue } from "@/hooks/use-debounced-value";
+import { usePermissions } from "@/hooks/use-permissions";
 import type {
   AudienceSegment,
   LeadForm,
@@ -17,10 +19,16 @@ import type {
   WorkflowTriggerType,
   MarketingWorkflow,
 } from "@/lib/types";
+import { EngagePageShell } from "@/components/engage/engage-page-shell";
 import { Panel } from "@/components/ui/panel";
 import { Btn } from "@/components/ui/btn";
+import { Badge } from "@/components/ui/badge";
 import { EmptyState } from "@/components/ui/empty-state";
 import { PanelSkeleton } from "@/components/ui/skeleton";
+import { QueryError } from "@/components/ui/query-error";
+import { ListToolbar } from "@/components/ui/list-toolbar";
+import { Table } from "@/components/ui/table";
+import { useConfirm } from "@/components/ui/modal";
 import { cn } from "@/lib/cn";
 
 const TRIGGER_TYPES: WorkflowTriggerType[] = [
@@ -456,10 +464,15 @@ export function WorkflowsPage() {
   const { clientId } = useClient();
   const { toast } = useToast();
   const queryClient = useQueryClient();
+  const confirm = useConfirm();
+  const { canManage } = usePermissions();
 
   const [selectedId, setSelectedId] = useState<string | null>(null);
   const [name, setName] = useState("");
   const [active, setActive] = useState(false);
+  const [search, setSearch] = useState("");
+  const [activeFilter, setActiveFilter] = useState("");
+  const debouncedSearch = useDebouncedValue(search, 300);
   const [trigger, setTrigger] = useState<{ type: WorkflowTriggerType; config: Record<string, string> }>({
     type: "new_contact",
     config: {},
@@ -468,7 +481,7 @@ export function WorkflowsPage() {
   const [aiGoal, setAiGoal] = useState("");
   const [aiRationale, setAiRationale] = useState("");
 
-  const { data: workflows, isLoading } = useQuery({
+  const { data: workflows, isLoading, isError, refetch } = useQuery({
     queryKey: ["workflows", clientId],
     queryFn: async () => {
       const { data } = await api.get<Paginated<MarketingWorkflow>>("/workflows", {
@@ -478,6 +491,17 @@ export function WorkflowsPage() {
     },
     enabled: !!clientId,
   });
+
+  const filteredWorkflows = useMemo(() => {
+    let rows = workflows ?? [];
+    if (activeFilter === "active") rows = rows.filter((w) => w.active);
+    if (activeFilter === "draft") rows = rows.filter((w) => !w.active);
+    if (debouncedSearch) {
+      const q = debouncedSearch.toLowerCase();
+      rows = rows.filter((w) => w.name.toLowerCase().includes(q));
+    }
+    return rows;
+  }, [workflows, activeFilter, debouncedSearch]);
 
   const { data: enrollments } = useQuery({
     queryKey: ["workflow-enrollments", selectedId],
@@ -566,21 +590,68 @@ export function WorkflowsPage() {
     onError: (e) => toast(getErrorMessage(e), "error"),
   });
 
+  const deleteMutation = useMutation({
+    mutationFn: async (id: string) => {
+      await api.delete(`/workflows/${id}`);
+    },
+    onSuccess: () => {
+      toast("Workflow deleted", "success");
+      setSelectedId(null);
+      queryClient.invalidateQueries({ queryKey: ["workflows", clientId] });
+    },
+    onError: (e) => toast(getErrorMessage(e), "error"),
+  });
+
+  const retryEnrollment = useMutation({
+    mutationFn: async (enrollmentId: string) => {
+      await api.post(`/workflows/enrollments/${enrollmentId}/run`);
+    },
+    onSuccess: () => {
+      toast("Enrollment run triggered", "success");
+      queryClient.invalidateQueries({ queryKey: ["workflow-enrollments", selectedId] });
+    },
+    onError: (e) => toast(getErrorMessage(e), "error"),
+  });
+
+  const handleActiveToggle = async (checked: boolean) => {
+    if (checked) {
+      const ok = await confirm({
+        title: "Activate workflow?",
+        message: "Contacts matching the trigger will be enrolled automatically.",
+        confirmLabel: "Activate",
+      });
+      if (ok) setActive(true);
+    } else {
+      setActive(false);
+    }
+  };
+
+  const handleDelete = async () => {
+    if (!selectedId) return;
+    const ok = await confirm({
+      title: "Delete workflow?",
+      message: "This removes the automation and stops new enrollments.",
+      confirmLabel: "Delete",
+      variant: "danger",
+    });
+    if (ok) deleteMutation.mutate(selectedId);
+  };
+
   const addStep = useCallback((type: WorkflowStepType) => {
     setSteps((prev) => [...prev, newStep(type)]);
   }, []);
 
-  if (!clientId) {
-    return <EmptyState title="Select a client" description="Choose a client to manage workflows." />;
-  }
-
   return (
-    <div className="grid gap-4 xl:grid-cols-[240px_1fr_320px]">
-      <Panel className="max-h-[80vh] overflow-y-auto p-3">
-        <div className="mb-3 flex items-center justify-between">
-          <h2 className="font-heading text-sm font-semibold">Workflows</h2>
+    <EngagePageShell
+      testId="workflows-page"
+      title="Automation workflows"
+      subtitle="Visual builder — triggers, conditions, actions, enrollments, and run history"
+      action={
+        <div className="flex flex-wrap gap-2">
           <Btn
             variant="ghost"
+            size="sm"
+            data-testid="new-workflow-btn"
             onClick={() => {
               setSelectedId(null);
               setName("New workflow");
@@ -592,14 +663,50 @@ export function WorkflowsPage() {
           >
             + New
           </Btn>
+          <Btn size="sm" data-testid="save-workflow-btn" onClick={() => saveMutation.mutate()} disabled={saveMutation.isPending}>
+            {saveMutation.isPending ? "Saving…" : "Save"}
+          </Btn>
+          {canManage && selectedId && (
+            <Btn variant="danger" size="sm" onClick={handleDelete}>
+              Delete
+            </Btn>
+          )}
         </div>
+      }
+      toolbar={
+        <ListToolbar
+          search={search}
+          onSearchChange={setSearch}
+          searchPlaceholder="Search workflows…"
+          testId="workflows-search"
+          filters={[
+            {
+              id: "active",
+              label: "Status",
+              value: activeFilter,
+              onChange: setActiveFilter,
+              options: [
+                { value: "", label: "All" },
+                { value: "active", label: "Active" },
+                { value: "draft", label: "Draft" },
+              ],
+            },
+          ]}
+        />
+      }
+    >
+    <div className="grid gap-4 xl:grid-cols-[240px_1fr_320px]">
+      <Panel className="max-h-[80vh] overflow-y-auto p-3">
+        <h2 className="mb-3 font-heading text-sm font-semibold">Workflows</h2>
         {isLoading ? (
           <PanelSkeleton rows={5} />
-        ) : !workflows?.length ? (
+        ) : isError ? (
+          <QueryError onRetry={() => refetch()} />
+        ) : !filteredWorkflows.length ? (
           <EmptyState title="No workflows" description="Create your first automation." />
         ) : (
           <ul className="space-y-1">
-            {workflows.map((w) => (
+            {filteredWorkflows.map((w) => (
               <button
                 key={w._id}
                 type="button"
@@ -634,11 +741,11 @@ export function WorkflowsPage() {
             <input
               type="checkbox"
               checked={active}
-              onChange={(e) => setActive(e.target.checked)}
+              onChange={(e) => handleActiveToggle(e.target.checked)}
             />
             Active
           </label>
-          <Btn onClick={() => saveMutation.mutate()} disabled={saveMutation.isPending}>
+          <Btn onClick={() => saveMutation.mutate()} disabled={saveMutation.isPending} className="hidden">
             {saveMutation.isPending ? "Saving…" : "Save"}
           </Btn>
         </div>
@@ -718,28 +825,62 @@ export function WorkflowsPage() {
         </Panel>
 
         {selectedId && enrollments && (
-          <Panel className="p-4">
-            <h3 className="font-heading text-sm font-semibold">Recent enrollments</h3>
-            <ul className="mt-2 space-y-2">
-              {enrollments.length === 0 ? (
-                <li className="text-xs text-text-muted">No enrollments yet</li>
-              ) : (
-                enrollments.map((e) => (
-                  <li key={e._id} className="rounded-card border border-border-hairline p-2 text-xs">
-                    <p className="font-medium capitalize">{e.status}</p>
-                    <p className="text-text-muted">
-                      Step {e.currentStepIndex + 1} · {new Date(e.startedAt).toLocaleString("en-IN")}
-                    </p>
-                    {e.logs?.length ? (
-                      <p className="mt-1 truncate text-text-muted">{e.logs[e.logs.length - 1]}</p>
-                    ) : null}
-                  </li>
-                ))
-              )}
-            </ul>
+          <Panel className="p-4" data-testid="workflow-enrollments">
+            <h3 className="font-heading text-sm font-semibold">Run history</h3>
+            {enrollments.length === 0 ? (
+              <p className="mt-2 text-xs text-text-muted">No enrollments yet</p>
+            ) : (
+              <Table<WorkflowEnrollment>
+                data={enrollments}
+                keyFn={(e) => e._id}
+                stickyHeader
+                columns={[
+                  {
+                    key: "status",
+                    header: "Status",
+                    render: (e) => (
+                      <Badge
+                        variant={
+                          e.status === "completed"
+                            ? "success"
+                            : e.status === "failed"
+                              ? "danger"
+                              : "warning"
+                        }
+                        size="sm"
+                      >
+                        {e.status}
+                      </Badge>
+                    ),
+                  },
+                  {
+                    key: "step",
+                    header: "Step",
+                    render: (e) => e.currentStepIndex + 1,
+                  },
+                  {
+                    key: "started",
+                    header: "Started",
+                    render: (e) => new Date(e.startedAt).toLocaleString("en-IN"),
+                  },
+                  {
+                    key: "actions",
+                    header: "",
+                    render: (e) =>
+                      e.status === "failed" ? (
+                        <Btn variant="ghost" className="text-xs" onClick={() => retryEnrollment.mutate(e._id)}>
+                          Retry
+                        </Btn>
+                      ) : null,
+                  },
+                ]}
+                className="mt-2"
+              />
+            )}
           </Panel>
         )}
       </div>
     </div>
+    </EngagePageShell>
   );
 }

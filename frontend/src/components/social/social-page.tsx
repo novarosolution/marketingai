@@ -6,18 +6,27 @@ import { api } from "@/lib/api";
 import { useClient } from "@/contexts/client-context";
 import { useAuth } from "@/contexts/auth-context";
 import { useToast, getErrorMessage } from "@/contexts/toast-context";
+import { usePermissions } from "@/hooks/use-permissions";
 import type {
+  ContextUsedSummary,
   Paginated,
   SocialAccount,
   SocialInteraction,
   SocialPost,
   SocialReplyCommentResponse,
   SocialWeekPostsResponse,
+  StudioGenerateResponse,
+  StudioImageGenerateResponse,
 } from "@/lib/types";
+import { EngagePageShell } from "@/components/engage/engage-page-shell";
 import { Panel } from "@/components/ui/panel";
+import { ContextUsedExpander } from "@/components/ai/context-used-expander";
 import { Btn } from "@/components/ui/btn";
+import { Badge } from "@/components/ui/badge";
 import { EmptyState } from "@/components/ui/empty-state";
 import { PanelSkeleton } from "@/components/ui/skeleton";
+import { QueryError } from "@/components/ui/query-error";
+import { useConfirm } from "@/components/ui/modal";
 import { cn } from "@/lib/cn";
 
 const TABS = ["Calendar", "Compose", "Inbox", "Accounts"] as const;
@@ -68,17 +77,23 @@ export function SocialPage() {
   const { user } = useAuth();
   const { toast } = useToast();
   const queryClient = useQueryClient();
+  const confirm = useConfirm();
+  const { canWrite } = usePermissions();
   const isManager = user?.role === "founder" || user?.role === "manager";
 
   const [tab, setTab] = useState<(typeof TABS)[number]>("Calendar");
   const [view, setView] = useState<"week" | "month">("week");
   const [cursor, setCursor] = useState(() => startOfWeek(new Date()));
   const [content, setContent] = useState("");
+  const [captionTopic, setCaptionTopic] = useState("");
   const [selectedAccounts, setSelectedAccounts] = useState<string[]>([]);
   const [scheduleAt, setScheduleAt] = useState("");
   const [aiTheme, setAiTheme] = useState("");
   const [selectedInbox, setSelectedInbox] = useState<SocialInteraction | null>(null);
   const [replyDraft, setReplyDraft] = useState("");
+  const [aiReplyDraft, setAiReplyDraft] = useState(false);
+  const [generatedImageUrl, setGeneratedImageUrl] = useState<string | null>(null);
+  const [aiContextUsed, setAiContextUsed] = useState<ContextUsedSummary | null>(null);
 
   const range = useMemo(() => {
     const from = cursor;
@@ -87,7 +102,7 @@ export function SocialPage() {
     return { from: from.toISOString(), to: to.toISOString() };
   }, [cursor, view]);
 
-  const { data: accounts, isLoading: accountsLoading } = useQuery({
+  const { data: accounts, isLoading: accountsLoading, isError: accountsError, refetch: refetchAccounts } = useQuery({
     queryKey: ["social-accounts", clientId],
     queryFn: async () => {
       const { data } = await api.get<SocialAccount[]>("/social/accounts", {
@@ -98,7 +113,7 @@ export function SocialPage() {
     enabled: !!clientId,
   });
 
-  const { data: calendarPosts, isLoading: calLoading } = useQuery({
+  const { data: calendarPosts, isLoading: calLoading, isError: calError, refetch: refetchCal } = useQuery({
     queryKey: ["social-calendar", clientId, range.from, range.to],
     queryFn: async () => {
       const { data } = await api.get<SocialPost[]>("/social/posts/calendar", {
@@ -120,7 +135,7 @@ export function SocialPage() {
     enabled: !!clientId && isManager,
   });
 
-  const { data: inbox, isLoading: inboxLoading } = useQuery({
+  const { data: inbox, isLoading: inboxLoading, isError: inboxError, refetch: refetchInbox } = useQuery({
     queryKey: ["social-inbox", clientId],
     queryFn: async () => {
       const { data } = await api.get<Paginated<SocialInteraction>>("/social/inbox", {
@@ -129,6 +144,45 @@ export function SocialPage() {
       return data.items;
     },
     enabled: !!clientId && tab === "Inbox",
+  });
+
+  const aiCaption = useMutation({
+    mutationFn: async () => {
+      const plat =
+        selectedAccounts.length && accounts
+          ? accounts.find((a) => a._id === selectedAccounts[0])?.platform ?? "ig"
+          : "ig";
+      const { data } = await api.post<StudioGenerateResponse>("/ai/studio/caption", {
+        clientId,
+        kind: "caption",
+        topic: captionTopic || content.slice(0, 80) || "Social post",
+        platform: plat,
+      });
+      return data;
+    },
+    onSuccess: (data) => {
+      setContent(data.output);
+      if (data.variants?.length) setContent(data.variants[0]);
+      setAiContextUsed(data.contextUsed ?? null);
+      toast("AI caption applied", "success");
+    },
+    onError: (e) => toast(getErrorMessage(e), "error"),
+  });
+
+  const aiImage = useMutation({
+    mutationFn: async () => {
+      const { data } = await api.post<StudioImageGenerateResponse>("/ai/studio/generate-image", {
+        clientId,
+        brief: captionTopic || content.slice(0, 120) || "On-brand social media image",
+      });
+      return data;
+    },
+    onSuccess: (data) => {
+      setGeneratedImageUrl(data.url);
+      if (data.caption && !content) setContent(data.caption);
+      toast("Image generated", "success");
+    },
+    onError: (e) => toast(getErrorMessage(e), "error"),
   });
 
   const createPost = useMutation({
@@ -169,6 +223,7 @@ export function SocialPage() {
     },
     onSuccess: (data) => {
       toast(`Generated ${data.savedCount} draft posts`, "success");
+      setAiContextUsed(data.contextUsed ?? null);
       queryClient.invalidateQueries({ queryKey: ["social-calendar", clientId] });
     },
     onError: (e) => toast(getErrorMessage(e), "error"),
@@ -186,7 +241,9 @@ export function SocialPage() {
     },
     onSuccess: (data) => {
       setReplyDraft(data.reply);
-      toast("AI reply ready", "success");
+      setAiReplyDraft(true);
+      setAiContextUsed(data.contextUsed ?? null);
+      toast("AI reply ready — review before sending", "success");
     },
     onError: (e) => toast(getErrorMessage(e), "error"),
   });
@@ -205,13 +262,70 @@ export function SocialPage() {
   });
 
   const approvePost = useMutation({
-    mutationFn: (postId: string) => api.post(`/social/posts/${postId}/approve`, { note: "" }),
+    mutationFn: async (postId: string) => {
+      await api.post(`/social/posts/${postId}/approve`, { note: "" });
+    },
     onSuccess: () => {
       toast("Approved", "success");
       queryClient.invalidateQueries({ queryKey: ["social-pending", clientId] });
       queryClient.invalidateQueries({ queryKey: ["social-calendar", clientId] });
     },
+    onError: (e) => toast(getErrorMessage(e), "error"),
   });
+
+  const rejectPost = useMutation({
+    mutationFn: async (postId: string) => {
+      await api.post(`/social/posts/${postId}/reject`, { note: "" });
+    },
+    onSuccess: () => {
+      toast("Rejected", "success");
+      queryClient.invalidateQueries({ queryKey: ["social-pending", clientId] });
+    },
+    onError: (e) => toast(getErrorMessage(e), "error"),
+  });
+
+  const handleApprove = async (postId: string) => {
+    const ok = await confirm({
+      title: "Approve post?",
+      message: "This will schedule or publish the post per your workflow settings.",
+      confirmLabel: "Approve",
+    });
+    if (ok) approvePost.mutate(postId);
+  };
+
+  const handleReject = async (postId: string) => {
+    const ok = await confirm({
+      title: "Reject post?",
+      message: "The post will be removed from the approval queue.",
+      confirmLabel: "Reject",
+      variant: "danger",
+    });
+    if (ok) rejectPost.mutate(postId);
+  };
+
+  const handleSendReply = async () => {
+    if (!replyDraft.trim()) return;
+    const ok = await confirm({
+      title: aiReplyDraft ? "Send AI-drafted reply?" : "Send reply?",
+      message: "This will post publicly on the social platform.",
+      confirmLabel: "Send",
+    });
+    if (ok) sendReply.mutate();
+  };
+
+  const selectInboxItem = async (item: SocialInteraction) => {
+    setSelectedInbox(item);
+    setReplyDraft("");
+    setAiReplyDraft(false);
+    if (item.status === "unread") {
+      try {
+        await api.post(`/social/inbox/${item._id}/read`);
+        queryClient.invalidateQueries({ queryKey: ["social-inbox", clientId] });
+      } catch {
+        /* non-blocking */
+      }
+    }
+  };
 
   const mockConnect = useMutation({
     mutationFn: async () => {
@@ -272,36 +386,44 @@ export function SocialPage() {
     return <EmptyState title="Select a client" description="Choose a client for social publishing." />;
   }
 
-  return (
-    <div className="space-y-4">
-      <div className="flex flex-wrap items-center justify-between gap-3">
-        <div className="flex gap-1 rounded-card border border-border-hairline p-1">
-          {TABS.map((t) => (
-            <button
-              key={t}
-              type="button"
-              onClick={() => setTab(t)}
-              className={cn(
-                "rounded-card px-3 py-1.5 text-sm",
-                tab === t ? "bg-accent-royal/20 text-text-primary" : "text-text-secondary"
-              )}
-            >
-              {t}
-              {t === "Inbox" && inbox?.some((i) => i.status === "unread") ? (
-                <span className="ml-1 rounded-full bg-accent-royal px-1.5 text-[10px] text-white">
-                  {inbox.filter((i) => i.status === "unread").length}
-                </span>
-              ) : null}
-            </button>
-          ))}
-        </div>
-        {isManager && pendingPosts && pendingPosts.length > 0 && (
-          <span className="text-xs text-status-amber">
-            {pendingPosts.length} awaiting approval
-          </span>
-        )}
-      </div>
+  const tabButtons = (
+    <div className="flex gap-1 rounded-card border border-border-hairline p-1" data-testid="social-tabs">
+      {TABS.map((t) => (
+        <button
+          key={t}
+          type="button"
+          data-testid={`social-tab-${t.toLowerCase()}`}
+          onClick={() => setTab(t)}
+          className={cn(
+            "rounded-card px-3 py-1.5 text-sm",
+            tab === t ? "bg-accent-royal/20 text-text-primary" : "text-text-secondary"
+          )}
+        >
+          {t}
+          {t === "Inbox" && inbox?.some((i) => i.status === "unread") ? (
+            <Badge variant="accent" size="sm" className="ml-1">
+              {inbox.filter((i) => i.status === "unread").length}
+            </Badge>
+          ) : null}
+        </button>
+      ))}
+    </div>
+  );
 
+  return (
+    <EngagePageShell
+      testId="social-page"
+      title="Social publishing"
+      subtitle="Calendar, composer with AI captions & images, inbox, and approval queue"
+      action={
+        isManager && pendingPosts && pendingPosts.length > 0 ? (
+          <Badge variant="warning" size="sm">
+            {pendingPosts.length} awaiting approval
+          </Badge>
+        ) : undefined
+      }
+      toolbar={tabButtons}
+    >
       {tab === "Calendar" && (
         <div className="space-y-4">
           <div className="flex flex-wrap items-center gap-3">
@@ -332,9 +454,12 @@ export function SocialPage() {
               {aiWeek.isPending ? "Generating…" : "Generate a week of posts"}
             </Btn>
           </div>
+          <ContextUsedExpander contextUsed={aiContextUsed} className="mb-4" />
 
           {calLoading ? (
             <PanelSkeleton rows={4} />
+          ) : calError ? (
+            <QueryError onRetry={() => refetchCal()} />
           ) : (
             <div
               className={cn(
@@ -381,9 +506,8 @@ export function SocialPage() {
                   >
                     <p className="text-sm line-clamp-2">{p.content}</p>
                     <div className="flex shrink-0 gap-2">
-                      <Btn variant="ghost" onClick={() => approvePost.mutate(p._id)}>
-                        Approve
-                      </Btn>
+                      <Btn variant="ghost" onClick={() => handleApprove(p._id)}>Approve</Btn>
+                      <Btn variant="ghost" onClick={() => handleReject(p._id)}>Reject</Btn>
                     </div>
                   </li>
                 ))}
@@ -402,8 +526,27 @@ export function SocialPage() {
               onChange={(e) => setContent(e.target.value)}
               rows={6}
               placeholder="Write your post…"
+              data-testid="social-compose-input"
               className="w-full rounded-card border border-border-hairline bg-navy-base/40 px-3 py-2 text-sm"
             />
+            <input
+              value={captionTopic}
+              onChange={(e) => setCaptionTopic(e.target.value)}
+              placeholder="Topic for AI caption / image"
+              className="w-full rounded-card border border-border-hairline bg-navy-base/40 px-3 py-2 text-sm"
+            />
+            <div className="flex flex-wrap gap-2">
+              <Btn variant="ghost" data-testid="social-ai-caption-btn" onClick={() => aiCaption.mutate()} disabled={!canWrite || aiCaption.isPending}>
+                {aiCaption.isPending ? "Writing…" : "✨ AI caption"}
+              </Btn>
+              <Btn variant="ghost" data-testid="social-ai-image-btn" onClick={() => aiImage.mutate()} disabled={!canWrite || aiImage.isPending}>
+                {aiImage.isPending ? "Generating…" : "✨ Generate image"}
+              </Btn>
+            </div>
+            {generatedImageUrl && (
+              // eslint-disable-next-line @next/next/no-img-element
+              <img src={generatedImageUrl} alt="Generated" className="max-h-40 rounded-card border border-border-hairline" />
+            )}
             <div>
               <p className="mb-1 text-xs text-text-muted">Accounts</p>
               <div className="flex flex-wrap gap-2">
@@ -477,6 +620,8 @@ export function SocialPage() {
             </div>
             {inboxLoading ? (
               <PanelSkeleton rows={5} />
+            ) : inboxError ? (
+              <QueryError onRetry={() => refetchInbox()} />
             ) : !inbox?.length ? (
               <EmptyState title="Inbox empty" description="Sync to pull comments from connected accounts." />
             ) : (
@@ -485,10 +630,7 @@ export function SocialPage() {
                   <li key={item._id}>
                     <button
                       type="button"
-                      onClick={() => {
-                        setSelectedInbox(item);
-                        setReplyDraft("");
-                      }}
+                      onClick={() => selectInboxItem(item)}
                       className={cn(
                         "w-full border-b border-border-hairline px-4 py-3 text-left",
                         selectedInbox?._id === item._id ? "bg-accent-royal/10" : "hover:bg-navy-deep/40"
@@ -519,22 +661,31 @@ export function SocialPage() {
                 <p className="mt-2 rounded-card bg-navy-deep/60 p-3 text-sm">{selectedInbox.body}</p>
                 <textarea
                   value={replyDraft}
-                  onChange={(e) => setReplyDraft(e.target.value)}
+                  onChange={(e) => {
+                    setReplyDraft(e.target.value);
+                    setAiReplyDraft(false);
+                  }}
                   rows={4}
                   placeholder="Your reply…"
+                  data-testid="social-reply-input"
                   className="mt-4 w-full rounded-card border border-border-hairline bg-navy-base/40 px-3 py-2 text-sm"
                 />
+                {aiReplyDraft && (
+                  <p className="type-caption text-status-amber">AI draft — review before sending</p>
+                )}
                 <div className="mt-2 flex gap-2">
                   <Btn variant="ghost" onClick={() => aiReply.mutate()} disabled={aiReply.isPending}>
                     Reply to this comment
                   </Btn>
                   <Btn
-                    onClick={() => sendReply.mutate()}
+                    data-testid="social-send-reply-btn"
+                    onClick={handleSendReply}
                     disabled={!replyDraft.trim() || sendReply.isPending}
                   >
                     Send
                   </Btn>
                 </div>
+                <ContextUsedExpander contextUsed={aiContextUsed} />
               </>
             )}
           </Panel>
@@ -556,6 +707,8 @@ export function SocialPage() {
           </div>
           {accountsLoading ? (
             <PanelSkeleton rows={4} />
+          ) : accountsError ? (
+            <QueryError onRetry={() => refetchAccounts()} />
           ) : !accounts?.length ? (
             <EmptyState title="No accounts" description="Connect Instagram, Facebook, or LinkedIn." />
           ) : (
@@ -585,6 +738,6 @@ export function SocialPage() {
           )}
         </Panel>
       )}
-    </div>
+    </EngagePageShell>
   );
 }

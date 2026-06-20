@@ -18,6 +18,12 @@ fi
 if ! lsof -ti:8000 >/dev/null 2>&1; then
   echo "Starting backend on :8000…"
   (cd "$ROOT/backend" && python3 -m uvicorn app.main:app --host 127.0.0.1 --port 8000 --reload) &
+  sleep 2
+fi
+
+# Ensure founder account exists (safe to re-run)
+if lsof -ti:27017 >/dev/null 2>&1; then
+  (cd "$ROOT/backend" && python3 scripts/ensure_founder.py 2>/dev/null) || true
 fi
 
 if ! lsof -ti:3000 >/dev/null 2>&1; then
@@ -32,4 +38,9 @@ for i in $(seq 1 30); do
   sleep 1
 done
 curl -sf http://127.0.0.1:8000/health && echo ""
+echo ""
 echo "Dashboard: http://localhost:3000/login"
+echo "Founder login: chaudharykuldip453@gmail.com"
+echo ""
+AVAIL=$(df -h / | awk 'NR==2 {print $4}')
+echo "Disk free: $AVAIL (keep >2GB for Next.js dev)"

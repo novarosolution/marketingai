@@ -8,6 +8,7 @@ import { useAuth } from "@/contexts/auth-context";
 import { useToast, getErrorMessage } from "@/contexts/toast-context";
 import { usePermissions } from "@/hooks/use-permissions";
 import type {
+  AITrace,
   ContextUsedSummary,
   Paginated,
   SocialAccount,
@@ -20,7 +21,7 @@ import type {
 } from "@/lib/types";
 import { EngagePageShell } from "@/components/engage/engage-page-shell";
 import { Panel } from "@/components/ui/panel";
-import { ContextUsedExpander } from "@/components/ai/context-used-expander";
+import { AiResultMeta } from "@/components/ai/ai-result-meta";
 import { Btn } from "@/components/ui/btn";
 import { Badge } from "@/components/ui/badge";
 import { EmptyState } from "@/components/ui/empty-state";
@@ -94,6 +95,7 @@ export function SocialPage() {
   const [aiReplyDraft, setAiReplyDraft] = useState(false);
   const [generatedImageUrl, setGeneratedImageUrl] = useState<string | null>(null);
   const [aiContextUsed, setAiContextUsed] = useState<ContextUsedSummary | null>(null);
+  const [aiTrace, setAiTrace] = useState<AITrace | null>(null);
 
   const range = useMemo(() => {
     const from = cursor;
@@ -164,6 +166,7 @@ export function SocialPage() {
       setContent(data.output);
       if (data.variants?.length) setContent(data.variants[0]);
       setAiContextUsed(data.contextUsed ?? null);
+      setAiTrace(data.aiTrace ?? null);
       toast("AI caption applied", "success");
     },
     onError: (e) => toast(getErrorMessage(e), "error"),
@@ -180,6 +183,7 @@ export function SocialPage() {
     onSuccess: (data) => {
       setGeneratedImageUrl(data.url);
       if (data.caption && !content) setContent(data.caption);
+      setAiTrace(data.trace ?? null);
       toast("Image generated", "success");
     },
     onError: (e) => toast(getErrorMessage(e), "error"),
@@ -454,7 +458,7 @@ export function SocialPage() {
               {aiWeek.isPending ? "Generating…" : "Generate a week of posts"}
             </Btn>
           </div>
-          <ContextUsedExpander contextUsed={aiContextUsed} className="mb-4" />
+          <AiResultMeta trace={aiTrace} contextUsed={aiContextUsed} className="mb-4" />
 
           {calLoading ? (
             <PanelSkeleton rows={4} />
@@ -685,7 +689,7 @@ export function SocialPage() {
                     Send
                   </Btn>
                 </div>
-                <ContextUsedExpander contextUsed={aiContextUsed} />
+                <AiResultMeta trace={aiTrace} contextUsed={aiContextUsed} />
               </>
             )}
           </Panel>

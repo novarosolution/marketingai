@@ -22,6 +22,7 @@ import { Panel } from "@/components/ui/panel";
 import { Btn } from "@/components/ui/btn";
 import { EmptyState } from "@/components/ui/empty-state";
 import { Markdown } from "@/components/ui/markdown";
+import { AiResultMeta } from "@/components/ai/ai-result-meta";
 import { QueryError } from "@/components/ui/query-error";
 import { RangeToggle } from "@/components/ui/range-toggle";
 import { DownloadReportBtn } from "@/components/ui/download-report-btn";
@@ -350,6 +351,7 @@ export function AnalyticsPage() {
             className="mt-4 rounded-card border border-border-hairline bg-navy-deep/40 p-4"
             data-testid="analytics-ai-result"
           >
+            <AiResultMeta modelProvider="AI" className="mb-3" />
             <Markdown
               content={`${analysis.summary}\n\n**Recommended actions:**\n${analysis.actions.map((a) => `- **[${a.type.toUpperCase()}]** ${a.text}`).join("\n")}`}
             />

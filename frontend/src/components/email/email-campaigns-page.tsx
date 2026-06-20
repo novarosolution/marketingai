@@ -22,7 +22,7 @@ import type {
 } from "@/lib/types";
 import { EngagePageShell } from "@/components/engage/engage-page-shell";
 import { Panel } from "@/components/ui/panel";
-import { ContextUsedExpander } from "@/components/ai/context-used-expander";
+import { AiResultMeta } from "@/components/ai/ai-result-meta";
 import { Btn } from "@/components/ui/btn";
 import { Badge } from "@/components/ui/badge";
 import { KpiCard } from "@/components/ui/kpi-card";
@@ -553,7 +553,7 @@ export function EmailCampaignsPage() {
                     <Btn variant="ghost" className="text-xs" data-testid="write-email-btn" onClick={() => writeMutation.mutate()} disabled={writeMutation.isPending}>
                       {writeMutation.isPending ? "Writing…" : "✨ Write this email"}
                     </Btn>
-                    <ContextUsedExpander contextUsed={aiContextUsed} />
+                    <AiResultMeta contextUsed={aiContextUsed} modelProvider="AI" />
                   </div>
                   <div className="mb-2 flex flex-wrap gap-1">
                     {BLOCK_TYPES.map((t) => (

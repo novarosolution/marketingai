@@ -113,7 +113,16 @@ export function allNavItems(): NavItem[] {
 
 export function isNavActive(pathname: string, href: string): boolean {
   if (href === "/") return pathname === "/";
-  return pathname === href || pathname.startsWith(`${href}/`);
+  if (pathname === href) return true;
+  /** Dedicated nav entries — don't highlight parent /clients when on setup/profile */
+  const exactOnly: Record<string, string[]> = {
+    "/clients": ["/clients/setup", "/clients/profile"],
+  };
+  const exclusions = exactOnly[href];
+  if (exclusions?.some((p) => pathname === p || pathname.startsWith(`${p}/`))) {
+    return false;
+  }
+  return pathname.startsWith(`${href}/`);
 }
 
 /** Mobile bottom bar — 4 destinations + More (opens command palette) */

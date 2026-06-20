@@ -23,6 +23,7 @@ import { RangeToggle } from "@/components/ui/range-toggle";
 import { DownloadReportBtn } from "@/components/ui/download-report-btn";
 import { Table } from "@/components/ui/table";
 import { useConfirm } from "@/components/ui/modal";
+import { AiResultMeta } from "@/components/ai/ai-result-meta";
 import { ChartWrapper, LazyDonutChart } from "@/components/ui/chart-wrapper";
 import { cn } from "@/lib/cn";
 
@@ -329,6 +330,7 @@ export function ReportsPage() {
           </Btn>
           {summary && (
             <div className="mt-6 space-y-4 text-sm" data-testid="reports-ai-result">
+              <AiResultMeta modelProvider="AI" />
               <p className="whitespace-pre-wrap">{summary.summary}</p>
               {summary.highlights.length > 0 && (
                 <div>

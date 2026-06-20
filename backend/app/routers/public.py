@@ -6,7 +6,6 @@ from fastapi import APIRouter, Depends, Form, HTTPException, Query, Request, sta
 from fastapi.responses import FileResponse, HTMLResponse, RedirectResponse, Response
 from motor.motor_asyncio import AsyncIOMotorDatabase
 
-from app.config import settings
 from app.db import get_db
 from app.models.form import FormRead, FormSubmitPayload, FormSubmitResponse
 from app.models.funnel import FunnelEventPayload
@@ -176,52 +175,89 @@ async def email_unsubscribe(
     )
 
 
+@router.get("/webhooks/meta")
+async def meta_webhook_verify(
+    hub_mode: str = Query(alias="hub.mode"),
+    hub_verify_token: str = Query(alias="hub.verify_token"),
+    hub_challenge: str = Query(alias="hub.challenge"),
+) -> int:
+    from app.services.webhook_security import verify_hub_challenge
+
+    return verify_hub_challenge(
+        mode=hub_mode,
+        token=hub_verify_token,
+        challenge=hub_challenge,
+    )
+
+
+@router.post("/webhooks/meta")
+async def meta_webhook_inbound(
+    request: Request,
+    db: AsyncIOMotorDatabase = Depends(get_db),
+) -> dict:
+    import json
+
+    from app.services.meta_webhooks import process_meta_webhook
+    from app.services.webhook_security import require_meta_signature
+
+    body = await require_meta_signature(request)
+    payload = json.loads(body)
+    from app.services.webhook_receipts import record_webhook_receipt
+
+    await record_webhook_receipt(db, webhook_id="meta", provider="Meta")
+    return await process_meta_webhook(db, payload)
+
+
 @router.get("/webhooks/whatsapp")
 async def whatsapp_webhook_verify(
     hub_mode: str = Query(alias="hub.mode"),
     hub_verify_token: str = Query(alias="hub.verify_token"),
     hub_challenge: str = Query(alias="hub.challenge"),
 ) -> int:
-    if hub_mode == "subscribe" and hub_verify_token == settings.whatsapp_verify_token:
-        return int(hub_challenge)
-    raise HTTPException(status_code=403, detail="Verification failed")
+    from app.services.webhook_security import verify_hub_challenge
+
+    return verify_hub_challenge(
+        mode=hub_mode,
+        token=hub_verify_token,
+        challenge=hub_challenge,
+    )
 
 
 @router.post("/webhooks/whatsapp")
 async def whatsapp_webhook_inbound(
-    payload: dict,
+    request: Request,
     db: AsyncIOMotorDatabase = Depends(get_db),
-) -> dict[str, str]:
-    for entry in payload.get("entry") or []:
-        for change in entry.get("changes") or []:
-            value = change.get("value") or {}
-            for msg in value.get("messages") or []:
-                if msg.get("type") != "text":
-                    continue
-                phone = msg.get("from", "")
-                body = (msg.get("text") or {}).get("body", "")
-                external_id = msg.get("id")
-                contact = await find_contact_by_phone(db, client_id=None, phone=phone)
-                if not contact:
-                    continue
-                await handle_inbound(
-                    db,
-                    client_id=str(contact["clientId"]),
-                    phone=phone,
-                    channel="whatsapp",
-                    body=body,
-                    external_id=external_id,
-                )
-    return {"status": "ok"}
+) -> dict:
+    import json
 
+    from app.services.meta_webhooks import process_meta_webhook
+    from app.services.webhook_security import require_meta_signature
 
-@router.post("/webhooks/sms/twilio")
+    body = await require_meta_signature(request)
+    payload = json.loads(body)
+    from app.services.webhook_receipts import record_webhook_receipt
+
+    await record_webhook_receipt(db, webhook_id="whatsapp", provider="WhatsApp")
+    return await process_meta_webhook(db, payload)
 async def twilio_sms_inbound(
+    request: Request,
     From: str = Form(default=""),
     Body: str = Form(default=""),
     MessageSid: str = Form(default=""),
     db: AsyncIOMotorDatabase = Depends(get_db),
 ) -> HTMLResponse:
+    from app.services.webhook_security import public_webhook_url, verify_twilio_signature
+
+    params = {"From": From, "Body": Body, "MessageSid": MessageSid}
+    url = public_webhook_url("/api/public/webhooks/sms/twilio")
+    signature = request.headers.get("X-Twilio-Signature")
+    if not verify_twilio_signature(url=url, params=params, signature=signature):
+        raise HTTPException(status_code=403, detail="Invalid Twilio signature")
+
+    from app.services.webhook_receipts import record_webhook_receipt
+
+    await record_webhook_receipt(db, webhook_id="sms_twilio", provider="Twilio")
+
     contact = await find_contact_by_phone(db, client_id=None, phone=From)
     if contact:
         await handle_inbound(
@@ -233,6 +269,44 @@ async def twilio_sms_inbound(
             external_id=MessageSid or None,
         )
     return HTMLResponse("<Response></Response>", media_type="application/xml")
+
+
+@router.post("/webhooks/sms/msg91")
+async def msg91_sms_inbound(
+    request: Request,
+    token: str = Query(default=""),
+    db: AsyncIOMotorDatabase = Depends(get_db),
+) -> dict[str, str]:
+    from app.services.webhook_security import verify_msg91_webhook
+
+    auth = token or request.headers.get("X-MSG91-Token", "")
+    if not verify_msg91_webhook(auth):
+        raise HTTPException(status_code=403, detail="Invalid MSG91 webhook token")
+
+    from app.services.webhook_receipts import record_webhook_receipt
+
+    await record_webhook_receipt(db, webhook_id="sms_msg91", provider="MSG91")
+
+    try:
+        payload = await request.json()
+    except Exception:
+        payload = {}
+
+    phone = payload.get("mobile") or payload.get("sender") or payload.get("from", "")
+    body = payload.get("text") or payload.get("message") or payload.get("body", "")
+    external_id = payload.get("request_id") or payload.get("id")
+
+    contact = await find_contact_by_phone(db, client_id=None, phone=str(phone))
+    if contact and body:
+        await handle_inbound(
+            db,
+            client_id=str(contact["clientId"]),
+            phone=str(phone),
+            channel="sms",
+            body=str(body),
+            external_id=str(external_id) if external_id else None,
+        )
+    return {"status": "ok"}
 
 
 @router.post("/webhooks/workflows/{workflow_id}")
@@ -251,7 +325,11 @@ async def workflow_webhook_trigger(
         raise HTTPException(status_code=400, detail="Workflow trigger is not webhook")
 
     cfg_key = (trigger.get("config") or {}).get("key", "")
-    if cfg_key and cfg_key != key:
+    if not cfg_key:
+        raise HTTPException(status_code=403, detail="Webhook key not configured")
+    from app.services.webhook_security import verify_workflow_webhook_key
+
+    if not verify_workflow_webhook_key(key, cfg_key):
         raise HTTPException(status_code=403, detail="Invalid webhook key")
 
     if not contact_id:
@@ -276,12 +354,19 @@ async def public_booking_info(
 
     avail = await get_availability_by_slug(db, slug.lower())
     client = await db.clients.find_one({"_id": avail["clientId"]})
+    branding = None
+    if client:
+        from app.services.brand_resolver import resolve_client_branding
+
+        bundle = await resolve_client_branding(db, client_id=str(client["_id"]))
+        branding = bundle.model_dump(by_alias=True)
     return {
         "slug": avail.get("bookingSlug"),
         "businessName": client.get("name", "") if client else "",
         "timezone": avail.get("timezone", "Asia/Kolkata"),
         "services": avail.get("services") or [],
         "slotDurationMinutes": avail.get("slotDurationMinutes", 30),
+        "branding": branding,
     }
 
 
@@ -341,6 +426,9 @@ async def razorpay_webhook(
     signature = request.headers.get("X-Razorpay-Signature", "")
     if not verify_razorpay_signature(body, signature):
         raise HTTPException(status_code=400, detail="Invalid signature")
+    from app.services.webhook_receipts import record_webhook_receipt
+
+    await record_webhook_receipt(db, webhook_id="razorpay", provider="Razorpay")
     return await handle_razorpay_webhook(db, body)
 
 
@@ -355,7 +443,39 @@ async def stripe_webhook(
     signature = request.headers.get("stripe-signature", "")
     if not verify_stripe_signature(body, signature):
         raise HTTPException(status_code=400, detail="Invalid signature")
+    from app.services.webhook_receipts import record_webhook_receipt
+
+    await record_webhook_receipt(db, webhook_id="stripe", provider="Stripe")
     return await handle_stripe_webhook(db, body)
+
+
+@router.get("/branding/agency")
+async def public_agency_branding(
+    request: Request,
+    db: AsyncIOMotorDatabase = Depends(get_db),
+) -> dict:
+    from app.services.brand_resolver import resolve_agency_branding_by_host
+
+    host = request.headers.get("host", "")
+    bundle = await resolve_agency_branding_by_host(db, host=host)
+    if not bundle:
+        from app.services.agency_branding_service import default_agency_branding, branding_to_read
+
+        return branding_to_read(default_agency_branding()).model_dump(by_alias=True)
+    return bundle.model_dump(by_alias=True)
+
+
+@router.get("/branding/client/{slug}")
+async def public_client_branding_by_slug(
+    slug: str,
+    db: AsyncIOMotorDatabase = Depends(get_db),
+) -> dict:
+    from app.services.brand_resolver import resolve_public_branding_by_slug
+
+    bundle = await resolve_public_branding_by_slug(db, slug=slug.lower())
+    if not bundle:
+        raise HTTPException(status_code=404, detail="Client not found")
+    return bundle.model_dump(by_alias=True)
 
 
 @router.get("/portal/branding")
@@ -370,6 +490,45 @@ async def public_portal_branding(
     if not branding:
         raise HTTPException(status_code=404, detail="Portal not found")
     return branding
+
+
+@router.get("/reports/{token}")
+async def public_report_info(
+    token: str,
+    db: AsyncIOMotorDatabase = Depends(get_db),
+) -> dict:
+    """Report share metadata for branded landing page (no PDF bytes)."""
+    from datetime import UTC
+
+    from app.models.common import utc_now
+
+    doc = await db.report_shares.find_one({"token": token})
+    if not doc:
+        raise HTTPException(status_code=404, detail="Report link expired or invalid")
+    expires = doc.get("expiresAt")
+    if expires:
+        exp = expires if expires.tzinfo else expires.replace(tzinfo=UTC)
+        if exp < utc_now():
+            raise HTTPException(status_code=404, detail="Report link expired or invalid")
+    wl = doc.get("whiteLabel") or {}
+    expires = doc.get("expiresAt")
+    exp_iso = None
+    if expires:
+        exp = expires if expires.tzinfo else expires.replace(tzinfo=UTC)
+        exp_iso = exp.isoformat()
+    range_key = doc.get("range", "30d")
+    range_label = {"7d": "7 days", "30d": "30 days", "90d": "90 days"}.get(range_key, range_key)
+    return {
+        "brandName": wl.get("brandName") or "Your business",
+        "title": "Performance Report",
+        "range": range_key,
+        "rangeLabel": range_label,
+        "logoUrl": wl.get("logoUrl") or "",
+        "primaryColor": wl.get("accentColor") or wl.get("primaryColor") or "#2a6bff",
+        "accentColor": wl.get("accentColor") or "#22d3ff",
+        "hideVendorBranding": True,
+        "expiresAt": exp_iso,
+    }
 
 
 @router.get("/reports/{token}/pdf")

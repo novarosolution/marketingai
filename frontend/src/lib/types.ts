@@ -1591,6 +1591,18 @@ export interface PublicBookingInfo {
   timezone: string;
   services: ServiceOption[];
   slotDurationMinutes: number;
+  branding?: import("@/lib/public-branding").PublicBrandingBundle | null;
+}
+
+export interface PublicReportInfo {
+  brandName: string;
+  title: string;
+  range: string;
+  logoUrl?: string;
+  primaryColor?: string;
+  accentColor?: string;
+  hideVendorBranding?: boolean;
+  expiresAt?: string;
 }
 
 export interface InvoiceLineItem {

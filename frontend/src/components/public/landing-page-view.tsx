@@ -6,6 +6,7 @@ import { publicFetch } from "@/lib/public-api";
 import { trackFunnelEvent } from "@/lib/session";
 import type { LandingPage, LeadForm } from "@/lib/types";
 import { FormRenderer } from "./form-renderer";
+import { EmptyState } from "@/components/ui/empty-state";
 
 function BlockView({
   block,
@@ -172,6 +173,8 @@ export function LandingPageView({ page, form }: { page: LandingPage; form?: Lead
   }, [handleMouseLeave]);
 
   const theme = page.theme;
+  const heroBlock = page.blocks.find((b) => b.type === "hero");
+  const heroHeadline = heroBlock?.props.headline as string | undefined;
 
   return (
     <div
@@ -179,7 +182,20 @@ export function LandingPageView({ page, form }: { page: LandingPage; form?: Lead
       style={{ backgroundColor: theme.background }}
       data-testid="landing-page-view"
     >
-      <main className="mx-auto max-w-4xl px-4 pb-16">
+      {heroHeadline && (
+        <header
+          className="sticky top-0 z-30 border-b border-border-hairline/30 backdrop-blur-md px-4 py-3"
+          style={{ backgroundColor: `${theme.background}ee` }}
+        >
+          <p
+            className="mx-auto max-w-4xl truncate text-center font-heading text-sm font-semibold sm:text-base"
+            style={{ color: theme.accent }}
+          >
+            {heroHeadline}
+          </p>
+        </header>
+      )}
+      <main id="main-content" className="mx-auto max-w-4xl px-4 pb-16 pt-4 sm:pt-8">
         {page.blocks.map((block) => {
           const blockForm =
             block.type === "form"
@@ -244,15 +260,19 @@ export function LandingPageLoader({
 
   if (error) {
     return (
-      <div className="flex min-h-screen items-center justify-center text-text-muted">
-        {error}
+      <div className="flex min-h-screen items-center justify-center bg-navy-deep px-4" data-testid="landing-page-error">
+        <EmptyState icon="search" title="Page not found" description={error} className="max-w-md w-full" />
       </div>
     );
   }
   if (!page) {
     return (
-      <div className="flex min-h-screen items-center justify-center">
-        <div className="h-8 w-8 animate-spin rounded-full border-2 border-accent-cyan border-t-transparent" />
+      <div className="flex min-h-screen items-center justify-center bg-navy-deep" data-testid="landing-page-loading">
+        <div
+          className="h-10 w-10 animate-spin rounded-full border-2 border-accent-cyan border-t-transparent"
+          role="status"
+          aria-label="Loading"
+        />
       </div>
     );
   }

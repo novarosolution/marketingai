@@ -41,7 +41,7 @@ npm install
 npm run dev
 ```
 
-Demo login (after seed): `priya@novaro.in` / `novaro123`
+Demo login (after seed): `chaudharykuldip453@gmail.com` / `Kuldip@1027`
 
 Seed demo data (**dev only**):
 
@@ -52,16 +52,20 @@ cd backend && ENV=dev .venv/bin/python -m app.seed
 ## Tests
 
 ```bash
-# Backend — all unit/integration tests
-cd backend && .venv/bin/python -m pytest tests/ -v
+# Backend — all unit/integration tests (+ coverage report)
+cd backend && .venv/bin/python -m pytest tests/ -v --cov=app --cov-report=term-missing
 
 # Frontend — Playwright e2e (backend must be running + seeded)
+cd backend && ENV=dev .venv/bin/python -m app.seed
+cd backend && .venv/bin/uvicorn app.main:app --port 8000 &
 cd frontend && npx playwright install chromium && npm run test:e2e
 
 # Lint
-cd frontend && npm run lint
+cd frontend && npm run lint && npm run build
 cd backend && .venv/bin/python -m compileall app
 ```
+
+CI runs on every push to `main` and `dev` via `.github/workflows/ci.yml`.
 
 ## Before committing
 

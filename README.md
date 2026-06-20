@@ -37,7 +37,7 @@ uvicorn app.main:app --reload --port 8000
 cd frontend && npm install && npm run dev
 ```
 
-Open [http://localhost:3000](http://localhost:3000) — demo login: `priya@novaro.in` / `novaro123`
+Open [http://localhost:3000](http://localhost:3000) — login: `chaudharykuldip453@gmail.com` / `Kuldip@1027`
 
 ## Navigation (sidebar groups)
 
@@ -282,11 +282,13 @@ Each module should meet this checklist before sign-off:
 | Backend | Render / Railway |
 | Database | MongoDB Atlas |
 
-Set `FRONTEND_ORIGIN`, `API_BASE_URL`, `COOKIE_SECURE=true`, and production secrets. Run `python -m app.seed` once on a fresh database.
+**Full production guide:** see [`RUNBOOK.md`](RUNBOOK.md) (Atlas setup, secrets, deploy, rollback, key rotation, backups, Sentry).
+
+Quick checklist: `ENV=prod`, `COOKIE_SECURE=true`, `FRONTEND_ORIGIN` + `API_BASE_URL` as `https://`, Atlas `MONGODB_URI`, `SENTRY_DSN`. Do **not** run `python -m app.seed` in production.
 
 ## Demo accounts
 
 | Role | Email | Password |
 |---|---|---|
-| Agency (founder) | `priya@novaro.in` | `novaro123` |
+| Agency (founder) | `chaudharykuldip453@gmail.com` | `Kuldip@1027` |
 | Client portal | `portal@sahajclinic.in` | `client123` |

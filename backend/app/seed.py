@@ -97,9 +97,9 @@ async def seed() -> None:
 
     users = [
         {
-            "name": "Priya Sharma",
-            "email": "priya@novaro.in",
-            "passwordHash": hash_password("novaro123"),
+            "name": "Kuldip Chaudhary",
+            "email": "chaudharykuldip453@gmail.com",
+            "passwordHash": hash_password("Kuldip@1027"),
             "role": "founder",
             "teamId": team_id,
             "createdAt": now,
@@ -162,6 +162,49 @@ async def seed() -> None:
                 "whatsapp": "+91 98765 43210",
             },
             "brandNotes": "Ayurvedic wellness clinic in Pune. Focus on trust, patient stories, and seasonal detox programs.",
+            "brandProfile": {
+                "legalName": "Sahaj Ayurveda Pvt Ltd",
+                "brandName": "Sahaj Clinic",
+                "city": "Pune",
+                "website": "https://sahajclinic.in",
+                "languages": ["English", "Hindi", "Marathi"],
+                "oneLiner": "Trusted Ayurvedic wellness for modern Pune families.",
+                "description": "Outpatient clinic offering Panchakarma, detox programs, and chronic care with a warm, clinical-trust tone.",
+                "mission": "Make authentic Ayurveda accessible without fear or jargon.",
+                "foundingYear": 2018,
+                "teamSize": "12",
+                "offerings": [
+                    {
+                        "name": "Seasonal Detox Program",
+                        "description": "14-day supervised cleanse",
+                        "priceMin": 8999,
+                        "priceMax": 14999,
+                        "currency": "INR",
+                    }
+                ],
+                "personas": [
+                    {
+                        "name": "Urban professional 30-45",
+                        "ageMin": 30,
+                        "ageMax": 45,
+                        "location": "Pune",
+                        "painPoints": ["stress", "gut health", "skepticism of Ayurveda"],
+                    }
+                ],
+                "usps": ["Licensed doctors", "Transparent pricing", "WhatsApp care follow-ups"],
+                "competitors": ["Local Ayurveda chains", "Wellness apps"],
+                "differentiator": "Doctor-led care with vernacular content and patient story proof.",
+                "voice": {
+                    "tone": "warm, trustworthy, premium-clinical",
+                    "doSay": ["doctor-led", "evidence-informed Ayurveda"],
+                    "dontSay": ["miracle cure", "guaranteed results"],
+                },
+                "goals": {
+                    "goals": ["Grow detox program leads", "Improve Google reviews"],
+                    "monthlyBudgetInr": 75000,
+                    "priorityChannels": ["Instagram Reels", "Google Business Profile", "WhatsApp"],
+                },
+            },
         },
         {
             "name": "Spice&Co",
@@ -557,7 +600,7 @@ async def seed() -> None:
             stage_idx = pipeline_stages.index(stage) if stage in pipeline_stages else 0
             probs = [20, 40, 60, 80]
             prob = 100 if status == "won" else (0 if status == "lost" else probs[stage_idx])
-            exp = (now.date() + timedelta(days=days_close)) if days_close else None
+            exp = (now + timedelta(days=days_close)) if days_close else None
             contact_id = client_contacts[tidx % len(client_contacts)] if client_contacts else None
             await db.deals.insert_one(
                 {
@@ -1413,8 +1456,6 @@ async def seed() -> None:
             )
             review_count += 1
     print(f"  Reviews: {review_count}")
-
-    import re
 
     appt_count = 0
     for idx, client_id in enumerate(client_ids[:2]):

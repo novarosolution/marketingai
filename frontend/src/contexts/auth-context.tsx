@@ -10,6 +10,7 @@ import {
 } from "react";
 import { useRouter } from "next/navigation";
 import { api, AuthTokens, setAccessToken, User } from "@/lib/api";
+import { getAccessToken } from "@/lib/auth-token";
 
 interface AuthContextValue {
   user: User | null;
@@ -49,6 +50,14 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
   }, []);
 
   useEffect(() => {
+    const onLoginPage =
+      typeof window !== "undefined" &&
+      (window.location.pathname === "/login" ||
+        window.location.pathname === "/portal/login");
+    if (onLoginPage && !getAccessToken()) {
+      setLoading(false);
+      return;
+    }
     refreshUser().finally(() => setLoading(false));
   }, [refreshUser]);
 

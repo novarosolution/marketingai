@@ -455,12 +455,14 @@ async def public_agency_branding(
     db: AsyncIOMotorDatabase = Depends(get_db),
 ) -> dict:
     from app.services.brand_resolver import resolve_agency_branding_by_host
+    from app.services.agency_branding_service import default_agency_branding, branding_to_read
 
     host = request.headers.get("host", "")
-    bundle = await resolve_agency_branding_by_host(db, host=host)
+    try:
+        bundle = await resolve_agency_branding_by_host(db, host=host)
+    except Exception:
+        return branding_to_read(default_agency_branding()).model_dump(by_alias=True)
     if not bundle:
-        from app.services.agency_branding_service import default_agency_branding, branding_to_read
-
         return branding_to_read(default_agency_branding()).model_dump(by_alias=True)
     return bundle.model_dump(by_alias=True)
 
@@ -486,7 +488,10 @@ async def public_portal_branding(
 ) -> dict:
     from app.services.portal_branding import resolve_portal_branding
 
-    branding = await resolve_portal_branding(db, slug=slug, host=host)
+    try:
+        branding = await resolve_portal_branding(db, slug=slug, host=host)
+    except Exception:
+        branding = None
     if not branding:
         raise HTTPException(status_code=404, detail="Portal not found")
     return branding

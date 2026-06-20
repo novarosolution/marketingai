@@ -15,7 +15,11 @@ def get_client() -> AsyncIOMotorClient:
 
 async def connect_db() -> None:
     global _client
-    _client = AsyncIOMotorClient(settings.mongodb_uri)
+    _client = AsyncIOMotorClient(
+        settings.mongodb_uri,
+        serverSelectionTimeoutMS=5_000,
+        connectTimeoutMS=5_000,
+    )
 
 
 async def close_db() -> None:
@@ -27,3 +31,12 @@ async def close_db() -> None:
 
 async def get_db() -> AsyncGenerator[AsyncIOMotorDatabase, None]:
     yield get_client().get_default_database()
+
+
+async def ping_db() -> bool:
+    """Return True if MongoDB responds to a ping."""
+    try:
+        await get_client().admin.command("ping")
+        return True
+    except Exception:
+        return False

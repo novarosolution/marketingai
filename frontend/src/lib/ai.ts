@@ -1,12 +1,17 @@
 import { apiUrl } from "@/lib/api-base";
 import { authHeaders } from "@/lib/auth-token";
+import type { ContextUsedSummary } from "@/lib/types";
 
 export interface StreamChatOptions {
   message: string;
   conversationId?: string | null;
   clientId?: string | null;
   onChunk: (text: string) => void;
-  onDone: (conversationId: string, fullText: string) => void;
+  onDone: (
+    conversationId: string,
+    fullText: string,
+    contextUsed?: ContextUsedSummary | null
+  ) => void;
   onError: (error: string) => void;
 }
 
@@ -61,6 +66,7 @@ export async function streamChat({
           error?: string;
           done?: boolean;
           conversationId?: string;
+          contextUsed?: ContextUsedSummary | null;
         };
         if (payload.error) {
           onError(payload.error);
@@ -71,7 +77,7 @@ export async function streamChat({
           onChunk(payload.text);
         }
         if (payload.done && payload.conversationId) {
-          onDone(payload.conversationId, fullText);
+          onDone(payload.conversationId, fullText, payload.contextUsed ?? null);
         }
       } catch {
         /* skip malformed */
@@ -85,5 +91,11 @@ export function weekStartISO(d = new Date()): string {
   const day = date.getDay();
   const diff = date.getDate() - day + (day === 0 ? -6 : 1);
   date.setDate(diff);
+  return date.toISOString().slice(0, 10);
+}
+
+export function addWeeksISO(iso: string, weeks: number): string {
+  const date = new Date(iso);
+  date.setDate(date.getDate() + weeks * 7);
   return date.toISOString().slice(0, 10);
 }

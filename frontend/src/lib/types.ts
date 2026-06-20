@@ -427,6 +427,7 @@ export interface ChatMessage {
   content: string;
   ts?: string;
   contextUsed?: ContextUsedSummary | null;
+  aiTrace?: AITrace | null;
 }
 
 export interface Conversation {
@@ -1258,6 +1259,7 @@ export interface StudioImageGenerateResponse {
   providerAttempts?: ImageProviderAttempt[];
   images?: StudioImageItem[];
   historyId?: string;
+  trace?: AITrace | null;
   contextUsed?: ContextUsedSummary | null;
 }
 

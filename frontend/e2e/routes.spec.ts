@@ -4,7 +4,7 @@ import { ensureClientSelected, mainNav } from "./helpers";
 /** Primary + secondary dashboard routes from nav.ts */
 const DASHBOARD_ROUTES: { path: string; testId?: string; heading?: RegExp }[] = [
   { path: "/", testId: "dashboard-page" },
-  { path: "/strategist", heading: /strategist|chat/i },
+  { path: "/strategist", testId: "strategist-page" },
   { path: "/agency", testId: "agency-page" },
   { path: "/contacts", testId: "contacts-page" },
   { path: "/deals", testId: "deals-page" },
@@ -30,8 +30,8 @@ const DASHBOARD_ROUTES: { path: string; testId?: string; heading?: RegExp }[] = 
   { path: "/founder", heading: /founder|agency health/i },
   { path: "/founder/readiness", heading: /readiness|checklist|setup/i },
   { path: "/campaigns", testId: "campaigns-page" },
-  { path: "/content", heading: /content|planner|week/i },
-  { path: "/studio", heading: /studio|creative/i },
+  { path: "/content", testId: "content-planner-page" },
+  { path: "/studio", testId: "studio-page" },
   { path: "/landing-pages", testId: "landing-pages-page" },
   { path: "/dashboards", testId: "dashboards-page" },
   { path: "/reports", testId: "reports-page" },

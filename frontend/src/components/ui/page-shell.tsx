@@ -13,7 +13,34 @@ type PageHeaderProps = {
   breadcrumb?: BreadcrumbItem[];
   toolbar?: React.ReactNode;
   className?: string;
+  /** Use h2 when TopBar already renders the page h1 (dashboard layout). */
+  headingLevel?: 1 | 2;
 };
+
+/** Action + toolbar row — no duplicate title (TopBar owns h1). */
+export function PageActionsBar({
+  action,
+  toolbar,
+  className,
+}: {
+  action?: React.ReactNode;
+  toolbar?: React.ReactNode;
+  className?: string;
+}) {
+  if (!action && !toolbar) return null;
+  return (
+    <div
+      className={cn(
+        "flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between",
+        className
+      )}
+      data-testid="page-actions-bar"
+    >
+      {toolbar ? <div className="min-w-0 flex-1">{toolbar}</div> : <div className="flex-1" />}
+      {action && <div className="flex shrink-0 flex-wrap items-center gap-2">{action}</div>}
+    </div>
+  );
+}
 
 /** Consistent page header — title, subtitle, primary action, optional breadcrumb. */
 export function PageHeader({
@@ -23,7 +50,9 @@ export function PageHeader({
   breadcrumb,
   toolbar,
   className,
+  headingLevel = 2,
 }: PageHeaderProps) {
+  const Heading = headingLevel === 1 ? "h1" : "h2";
   return (
     <header className={cn("space-y-3", className)} data-testid="page-header">
       {breadcrumb && breadcrumb.length > 0 && (
@@ -49,9 +78,9 @@ export function PageHeader({
       )}
       <div className="flex flex-col gap-3 sm:flex-row sm:items-start sm:justify-between">
         <div className="min-w-0">
-          <h1 className="type-h1 truncate text-text-primary">{title}</h1>
+          <Heading className="type-h1 truncate text-text-primary">{title}</Heading>
           {subtitle && (
-            <p className="mt-1 type-body truncate text-text-muted">{subtitle}</p>
+            <p className="mt-1.5 type-body text-text-muted">{subtitle}</p>
           )}
         </div>
         {action && (

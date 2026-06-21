@@ -22,18 +22,32 @@ export { ListToolbar } from "./list-toolbar";
 export type { ListFilter, ListSortOption, ListViewMode } from "./list-toolbar";
 export { ActivityTimeline } from "./activity-timeline";
 export type { TimelineItem } from "./activity-timeline";
-export { StaggerReveal, StaggerItem, HoverLift, ChartReveal } from "./motion";
+export {
+  StaggerReveal,
+  StaggerItem,
+  HoverLift,
+  ChartReveal,
+  ContentReveal,
+  SuccessFlash,
+  AnimatedList,
+  AnimatedListItem,
+  FadeTabPanel,
+} from "./motion";
+export { CopyFeedback } from "./copy-feedback";
 export {
   KpiSkeleton,
   PanelSkeleton,
   ChartSkeleton,
+  TableRowSkeleton,
   Skeleton,
 } from "./skeleton";
+export { Toggle } from "./toggle";
 export { LiveBadge } from "./live-badge";
 export { Markdown } from "./markdown";
 export { DownloadReportBtn } from "./download-report-btn";
 export { PageLoader } from "./page-loader";
-export { PageShell, PageHeader, PageContent } from "./page-shell";
+export { PageShell, PageHeader, PageContent, PageActionsBar } from "./page-shell";
+export { ErrorBoundary } from "./error-boundary";
 export { StatTrend } from "./stat-trend";
 export { Sparkline } from "./sparkline";
 export {

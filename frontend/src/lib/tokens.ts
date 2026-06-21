@@ -1,7 +1,6 @@
 /**
  * Premium Design Standard — Novaro AI
  * TypeScript mirror of CSS variables in globals.css.
- * Refer to this as "the Premium Design Standard" in future section styling work.
  */
 
 export const MOTION = {
@@ -34,6 +33,7 @@ export const SPACING = {
   4: "1rem",
   5: "1.25rem",
   6: "1.5rem",
+  7: "1.75rem",
   8: "2rem",
   10: "2.5rem",
   12: "3rem",
@@ -43,9 +43,9 @@ export const SPACING = {
 export const RADIUS = {
   xs: "4px",
   sm: "6px",
-  md: "12px",
-  lg: "18px",
-  xl: "24px",
+  md: "10px",
+  lg: "14px",
+  xl: "20px",
   full: "9999px",
 } as const;
 
@@ -57,31 +57,29 @@ export const SURFACES = {
 } as const;
 
 export const SEMANTIC = {
-  success: "#28E07A",
-  warning: "#FFB43C",
-  danger: "#FF6B6B",
-  info: "#5B9CFF",
+  success: "#2DD4A0",
+  warning: "#F5B942",
+  danger: "#F87171",
+  info: "#6BA3FF",
 } as const;
 
 export const LAYOUT = {
   pageMaxWidth: "80rem",
-  sidebarWidth: "15rem",
+  sidebarWidth: "15.5rem",
 } as const;
 
 export const CHART_PALETTE = [
-  "#22D3FF",
-  "#2A6BFF",
-  "#28E07A",
-  "#FFB43C",
-  "#FF6B6B",
+  "#34D4F5",
+  "#8578F2",
+  "#2DD4A0",
+  "#F5B942",
+  "#F87171",
 ] as const;
 
-/** Consistency rules — enforce when styling section pages. */
 export const PREMIUM_DESIGN_RULES = {
-  hierarchy: "Most valuable info first: status, KPIs, next action above the fold.",
-  primaryAction: "One obvious primary action per screen; destructive actions always confirm.",
-  accessibility:
-    "Keyboard accessible, visible focus rings, mobile layouts stack cleanly.",
+  hierarchy: "Status, KPIs, and next action above the fold.",
+  primaryAction: "One primary action per screen; destructive actions confirm.",
+  accessibility: "Keyboard navigable, visible focus rings, mobile stacks cleanly.",
   motion: "Use motion tokens; respect prefers-reduced-motion.",
-  tokens: "Use shared kit components and CSS variables — no one-off colors or spacing.",
+  tokens: "Shared kit + CSS variables only — no one-off colors.",
 } as const;

@@ -1,6 +1,6 @@
 import type { CSSProperties } from "react";
 
-/** Shared Recharts styling — reads CSS vars where possible. */
+/** Shared Recharts styling — aligned with globals.css chart tokens. */
 export const CHART_COLORS = {
   cyan: "var(--chart-cyan)",
   royal: "var(--chart-royal)",
@@ -15,13 +15,13 @@ export const CHART_COLORS = {
 
 /** Hex fallbacks for SVG props that don't accept CSS vars reliably. */
 export const CHART_HEX = {
-  cyan: "#22D3FF",
-  royal: "#2A6BFF",
-  green: "#28E07A",
-  amber: "#FFB43C",
-  red: "#FF6B6B",
-  grid: "rgba(140,170,220,0.08)",
-  axis: "#75889F",
+  cyan: "#34D4F5",
+  royal: "#8578F2",
+  green: "#2DD4A0",
+  amber: "#F5B942",
+  red: "#F87171",
+  grid: "rgba(148, 168, 210, 0.07)",
+  axis: "#70829A",
 };
 
 export const CHART_PALETTE = [
@@ -35,12 +35,12 @@ export const CHART_PALETTE = [
 export const chartMargin = { top: 8, right: 8, left: 0, bottom: 0 };
 
 export const chartTooltipStyle: CSSProperties = {
-  background: "#0B1426",
-  border: "1px solid rgba(140,170,220,0.13)",
-  borderRadius: 12,
+  background: "#0A1222",
+  border: "1px solid rgba(148, 168, 210, 0.13)",
+  borderRadius: 10,
   fontSize: 12,
-  color: "#EEF4FF",
-  boxShadow: "0 0 24px rgba(42, 107, 255, 0.15)",
+  color: "#EDF2FA",
+  boxShadow: "0 4px 24px rgba(0, 0, 0, 0.26), 0 0 20px rgba(133, 120, 242, 0.12)",
   padding: "8px 12px",
 };
 

@@ -1,6 +1,8 @@
 "use client";
 
+import Link from "next/link";
 import { useCallback, useEffect, useMemo, useState } from "react";
+import { useRouter, useSearchParams } from "next/navigation";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { api } from "@/lib/api";
 import { useAuth } from "@/contexts/auth-context";
@@ -18,14 +20,17 @@ import type {
   ActivityType,
   Contact,
   ContactSummarizeResponse,
+  LeadScorePrediction,
   LifecycleStage,
   Paginated,
 } from "@/lib/types";
 import { formatShortDate } from "@/lib/format";
 import { Panel } from "@/components/ui/panel";
+import { PageActionsBar } from "@/components/ui/page-shell";
 import { Btn } from "@/components/ui/btn";
 import { Table } from "@/components/ui/table";
 import { EmptyState } from "@/components/ui/empty-state";
+import { ModuleEmptyState } from "@/components/onboarding/module-empty-state";
 import { PanelSkeleton } from "@/components/ui/skeleton";
 import { Drawer } from "@/components/ui/drawer";
 import { Tabs, TabPanel } from "@/components/ui/tabs";
@@ -35,7 +40,8 @@ import { ActivityTimeline } from "@/components/ui/activity-timeline";
 import { TextAreaField } from "@/components/ui/form-field";
 import { useConfirm } from "@/components/ui/modal";
 import { QueryError } from "@/components/ui/query-error";
-import { ContextUsedExpander } from "@/components/ai/context-used-expander";
+import { PredictionCard } from "@/components/predictions/prediction-card";
+import { AiResultMeta } from "@/components/ai/ai-result-meta";
 import { cn } from "@/lib/cn";
 import {
   CreateContactModal,
@@ -144,6 +150,18 @@ function ContactDrawer({
         params: { contactId: contact!._id, pageSize: 50 },
       });
       return data.items;
+    },
+    enabled: open && !!contact,
+  });
+
+  const { data: leadPrediction, isLoading: leadPredLoading } = useQuery({
+    queryKey: ["predictions", "lead", contact?._id],
+    queryFn: async () => {
+      const { data } = await api.get<LeadScorePrediction>(
+        `/predictions/leads/${contact!._id}`,
+        { params: { includeNarrative: true } }
+      );
+      return data;
     },
     enabled: open && !!contact,
   });
@@ -403,6 +421,21 @@ function ContactDrawer({
             </div>
           </section>
 
+          <section data-testid="lead-score-prediction">
+            <p className="text-[10px] font-semibold uppercase tracking-wider text-text-muted mb-2">
+              Predictive lead score
+            </p>
+            {leadPredLoading ? (
+              <PanelSkeleton rows={3} />
+            ) : leadPrediction ? (
+              <PredictionCard
+                prediction={leadPrediction}
+                clientId={contact.clientId}
+                entityId={contact._id}
+              />
+            ) : null}
+          </section>
+
           {contact.tags.length > 0 && (
             <section>
               <p className="text-[10px] font-semibold uppercase tracking-wider text-text-muted">Tags</p>
@@ -469,7 +502,14 @@ function ContactDrawer({
             <p className="text-text-secondary">{aiResult.summary}</p>
             <p className="text-[10px] font-semibold uppercase tracking-wider text-accent-cyan">Suggested next step</p>
             <p className="text-text-secondary">{aiResult.nextStep}</p>
-            <ContextUsedExpander contextUsed={aiResult.contextUsed} />
+            <AiResultMeta
+              contextUsed={aiResult.contextUsed}
+              feedback={{
+                content: `${aiResult.summary}\n\nNext step: ${aiResult.nextStep}`,
+                feature: "crm_summarize",
+                clientId: contact?.clientId,
+              }}
+            />
           </div>
         ) : (
           <EmptyState title="No AI summary yet" description="Generate a summary from Overview or click below." action={<Btn variant="ghost" className="text-xs" onClick={() => summarizeMutation.mutate()}>Generate summary</Btn>} className="py-8" />
@@ -481,7 +521,7 @@ function ContactDrawer({
 
 
 export function ContactsPage() {
-  const { clientId, client } = useClient();
+  const { clientId } = useClient();
   const { user } = useAuth();
   const { canWrite, canManage } = usePermissions();
   const confirm = useConfirm();
@@ -500,13 +540,23 @@ export function ContactsPage() {
   const [dedupOpen, setDedupOpen] = useState(false);
   const [fieldsOpen, setFieldsOpen] = useState(false);
   const [createOpen, setCreateOpen] = useState(false);
+  const [moreOpen, setMoreOpen] = useState(false);
   const [sortBy, setSortBy] = useState("score");
+  const router = useRouter();
+  const searchParams = useSearchParams();
   const [bulkDeleting, setBulkDeleting] = useState(false);
   const pageSize = 20;
 
   const debouncedSearch = useDebouncedValue(search);
   const { views, activeViewId, setActiveViewId, saveView } =
     useSavedViews<ContactFilters>("contacts");
+
+  useEffect(() => {
+    if (searchParams.get("create") === "contact" && clientId) {
+      setCreateOpen(true);
+      router.replace("/contacts", { scroll: false });
+    }
+  }, [searchParams, clientId, router]);
 
   useEffect(() => {
     if (activeViewId) {
@@ -614,41 +664,52 @@ export function ContactsPage() {
 
   if (!clientId) {
     return (
-      <EmptyState
-        title="No client selected"
-        description="Pick a client from the top bar to manage CRM contacts."
+      <ModuleEmptyState
+        preset="no-client"
+        action={
+          <Link href="/clients">
+            <Btn variant="primary">Add a client</Btn>
+          </Link>
+        }
       />
     );
   }
 
+  const noContactFilters =
+    !search && !stage && !tag && !ownerFilter && !segmentId;
+  const isFirstRunContacts =
+    !isLoading && !isError && noContactFilters && (data?.total ?? 0) === 0;
+
   return (
-    <div className="space-y-6" data-testid="contacts-page">
-      <Panel
-        title="Contacts"
-        subtitle={`CRM for ${client?.name ?? "client"} — leads, pipeline & activity`}
-        action={
-          canWrite ? (
+    <div className="space-y-5" data-testid="contacts-page">
+      {canWrite && (
+        <PageActionsBar
+          action={
             <div className="flex flex-wrap items-center gap-2">
-              <Btn variant="primary" className="text-xs" onClick={() => setCreateOpen(true)}>
+              <Btn variant="primary" data-testid="add-contact-btn" onClick={() => setCreateOpen(true)}>
                 Add contact
               </Btn>
-              <Btn variant="ghost" className="text-xs" onClick={() => setImportOpen(true)}>
-                Import CSV
-              </Btn>
-              {canManage && (
-                <>
-                  <Btn variant="ghost" className="text-xs" onClick={() => setDedupOpen(true)}>
-                    Find duplicates
-                  </Btn>
-                  <Btn variant="ghost" className="text-xs" onClick={() => setFieldsOpen(true)}>
-                    Custom fields
-                  </Btn>
-                </>
-              )}
+              <div className="relative">
+                <Btn variant="ghost" className="text-xs" onClick={() => setMoreOpen((o) => !o)} aria-expanded={moreOpen}>
+                  More
+                </Btn>
+                {moreOpen && (
+                  <div className="absolute right-0 top-full z-20 mt-1 w-44 rounded-card border border-border-hairline bg-navy-base py-1 shadow-3">
+                    <button type="button" className="block w-full px-3 py-2 text-left text-xs hover:bg-navy-raised/60" onClick={() => { setImportOpen(true); setMoreOpen(false); }}>Import CSV</button>
+                    {canManage && (
+                      <>
+                        <button type="button" className="block w-full px-3 py-2 text-left text-xs hover:bg-navy-raised/60" onClick={() => { setDedupOpen(true); setMoreOpen(false); }}>Find duplicates</button>
+                        <button type="button" className="block w-full px-3 py-2 text-left text-xs hover:bg-navy-raised/60" onClick={() => { setFieldsOpen(true); setMoreOpen(false); }}>Custom fields</button>
+                      </>
+                    )}
+                  </div>
+                )}
+              </div>
             </div>
-          ) : undefined
-        }
-      >
+          }
+        />
+      )}
+      <Panel padding="none">
         <ListToolbar
           testId="contacts-search"
           search={search}
@@ -656,7 +717,7 @@ export function ContactsPage() {
             setSearch(v);
             setPage(1);
           }}
-          searchPlaceholder="Search name, email, phone…"
+          searchPlaceholder="Search contacts…"
           filters={[
             {
               id: "stage",
@@ -747,6 +808,22 @@ export function ContactsPage() {
           <QueryError onRetry={() => refetch()} />
         ) : isLoading ? (
           <PanelSkeleton />
+        ) : isFirstRunContacts ? (
+          <ModuleEmptyState
+            preset="contacts-empty"
+            action={
+              canWrite ? (
+                <>
+                  <Btn variant="primary" data-testid="add-contact-btn" onClick={() => setCreateOpen(true)}>
+                    Add contact
+                  </Btn>
+                  <Btn variant="ghost" onClick={() => setImportOpen(true)}>
+                    Import CSV
+                  </Btn>
+                </>
+              ) : undefined
+            }
+          />
         ) : (
           <>
             <Table<Contact>

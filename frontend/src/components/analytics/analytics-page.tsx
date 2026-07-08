@@ -17,6 +17,7 @@ import type {
   TimeseriesResponse,
 } from "@/lib/types";
 import { formatINR } from "@/lib/format";
+import { alignPriorSeries } from "@/lib/chart-export";
 import { AnalyzePageShell } from "@/components/analyze/analyze-page-shell";
 import { Panel } from "@/components/ui/panel";
 import { Btn } from "@/components/ui/btn";
@@ -27,14 +28,16 @@ import { QueryError } from "@/components/ui/query-error";
 import { RangeToggle } from "@/components/ui/range-toggle";
 import { DownloadReportBtn } from "@/components/ui/download-report-btn";
 import { Table } from "@/components/ui/table";
-import { CHART_COLORS } from "@/components/charts/chart-theme";
 import {
   ChartWrapper,
+  LazyBarChart,
   LazyDonutChart,
   LazyFunnelChart,
   LazyLineChart,
 } from "@/components/ui/chart-wrapper";
 import { DashboardKpiCard } from "@/components/dashboard/dashboard-kpi-card";
+import { DashboardInsightNote } from "@/components/charts/dashboard-insight-note";
+import { CHART_HEX } from "@/components/charts/chart-theme";
 import { cn } from "@/lib/cn";
 
 const RANGE_STORAGE_KEY = "novaro-analytics-range";
@@ -49,6 +52,7 @@ export function AnalyticsPage() {
   const [attrModel, setAttrModel] = useState<(typeof ATTR_MODELS)[number]>("linear");
   const [question, setQuestion] = useState("");
   const [analysis, setAnalysis] = useState<AnalyzeResponse | null>(null);
+  const [revenueCompare, setRevenueCompare] = useState(false);
 
   useEffect(() => {
     const stored = localStorage.getItem(RANGE_STORAGE_KEY) as RangeKey | null;
@@ -105,10 +109,10 @@ export function AnalyticsPage() {
   });
 
   const revenueQ = useQuery({
-    queryKey: ["analytics", "timeseries", clientId, "revenue", range],
+    queryKey: ["analytics", "timeseries", clientId, "revenue", range, revenueCompare],
     queryFn: async () => {
       const { data } = await api.get<TimeseriesResponse>("/analytics/timeseries", {
-        params: { clientId, metric: "revenue", range },
+        params: { clientId, metric: "revenue", range, includePrior: revenueCompare },
       });
       return data;
     },
@@ -199,32 +203,90 @@ export function AnalyticsPage() {
       {overviewQ.isLoading ? null : overviewQ.isError ? (
         <QueryError onRetry={() => overviewQ.refetch()} />
       ) : kpis ? (
-        <div className="grid gap-4 sm:grid-cols-2 xl:grid-cols-3">
-          <DashboardKpiCard label="ROAS" value={kpis.roas} format={(n) => n.toFixed(2)} suffix="x" delta={deltas?.roas} index={0} testId="kpi-roas" />
-          <DashboardKpiCard label="Leads" value={kpis.leads} delta={deltas?.leads} index={1} testId="kpi-leads" />
-          <DashboardKpiCard label="Revenue" value={kpis.revenue} format={(n) => formatINR(n, true)} delta={deltas?.revenue} index={2} testId="kpi-revenue" />
-          <DashboardKpiCard label="Spend" value={kpis.spend} format={(n) => formatINR(n, true)} delta={deltas?.spend} index={3} testId="kpi-spend" />
-          <DashboardKpiCard label="Conv. rate" value={kpis.conversionRate} format={(n) => n.toFixed(1)} suffix="%" delta={deltas?.conversionRate} index={4} testId="kpi-cvr" />
-          <DashboardKpiCard label="Spend vs budget" value={kpis.spendVsBudget} format={(n) => n.toFixed(0)} suffix="%" index={5} testId="kpi-budget" />
-        </div>
+        <>
+          <DashboardInsightNote range={range} overview={overviewQ.data} />
+          <div className="grid gap-4 sm:grid-cols-2 xl:grid-cols-3">
+            <DashboardKpiCard label="Revenue" value={kpis.revenue} format={(n) => formatINR(n, true)} delta={deltas?.revenue} index={0} testId="kpi-revenue" sparkline={revenueQ.data?.series} sparkColor="var(--chart-royal)" />
+            <DashboardKpiCard label="ROAS" value={kpis.roas} format={(n) => n.toFixed(2)} suffix="x" delta={deltas?.roas} index={1} testId="kpi-roas" />
+            <DashboardKpiCard label="Leads" value={kpis.leads} delta={deltas?.leads} index={2} testId="kpi-leads" />
+            <DashboardKpiCard label="Conv. rate" value={kpis.conversionRate} format={(n) => n.toFixed(1)} suffix="%" delta={deltas?.conversionRate} index={3} testId="kpi-cvr" />
+            <DashboardKpiCard label="Spend" value={kpis.spend} format={(n) => formatINR(n, true)} delta={deltas?.spend} higherIsBetter={false} index={4} testId="kpi-spend" />
+            <DashboardKpiCard label="Spend vs budget" value={kpis.spendVsBudget} format={(n) => n.toFixed(0)} suffix="%" index={5} testId="kpi-budget" />
+          </div>
+        </>
       ) : null}
 
       {view === "Performance" && (
         <>
           <div className="grid gap-6 lg:grid-cols-2">
-            <ChartWrapper title="Channel ROI" subtitle={`ROAS by channel · ${range} vs prior period`} loading={channelsQ.isLoading}>
+            <ChartWrapper
+              title="Revenue trend"
+              subtitle={`Daily revenue · ${range}`}
+              loading={revenueQ.isLoading}
+              range={range}
+              onRangeChange={handleRangeChange}
+              compare={revenueCompare}
+              onCompareChange={setRevenueCompare}
+              showCompare
+              exportFilename={`revenue-${range}`}
+              exportData={(revenueQ.data?.series ?? []).map((p) => ({
+                label: p.date,
+                value: p.value,
+              }))}
+            >
+              {revenueQ.isError ? (
+                <QueryError onRetry={() => revenueQ.refetch()} />
+              ) : (
+                <LazyLineChart
+                  series={[
+                    {
+                      key: "revenue",
+                      name: "Revenue",
+                      color: "var(--chart-royal)",
+                      data: revenueQ.data?.series ?? [],
+                    },
+                    ...(revenueCompare && revenueQ.data?.priorSeries?.length
+                      ? [
+                          {
+                            key: "prior",
+                            name: "Prior period",
+                            color: CHART_HEX.axis,
+                            dashed: true,
+                            data: alignPriorSeries(
+                              revenueQ.data.series,
+                              revenueQ.data.priorSeries
+                            ),
+                          },
+                        ]
+                      : []),
+                  ]}
+                  valueFormatter={(v) => formatINR(v, true)}
+                />
+              )}
+            </ChartWrapper>
+
+            <ChartWrapper
+              title="Channel ROAS"
+              subtitle={`Comparison by channel · ${range}`}
+              loading={channelsQ.isLoading}
+              exportFilename={`channel-roas-${range}`}
+              exportData={roiData.map((d) => ({ label: d.label, value: d.value }))}
+            >
               {channelsQ.isError ? (
                 <QueryError onRetry={() => channelsQ.refetch()} />
               ) : roiData.length === 0 ? (
                 <EmptyState title="No channel data" description="Connect integrations or check seeded metrics." className="py-6" />
               ) : (
-                <LazyDonutChart
-                  data={roiData.map((d) => ({ name: d.label, value: d.value }))}
+                <LazyBarChart
+                  data={roiData.map((d) => ({ label: d.label, value: d.value }))}
+                  valueFormatter={(v) => `${v.toFixed(2)}x`}
                 />
               )}
             </ChartWrapper>
+          </div>
 
-            <ChartWrapper title="Traffic sources" subtitle="Click share by source" loading={sourcesQ.isLoading}>
+          <div className="grid gap-6 lg:grid-cols-2">
+            <ChartWrapper title="Traffic sources" subtitle="Click share by source" loading={sourcesQ.isLoading} exportFilename={`sources-${range}`} exportData={sourceData.map((d) => ({ label: d.name, value: d.value }))}>
               {sourcesQ.isError ? (
                 <QueryError onRetry={() => sourcesQ.refetch()} />
               ) : sourceData.length === 0 ? (
@@ -243,34 +305,14 @@ export function AnalyticsPage() {
                 </>
               )}
             </ChartWrapper>
-          </div>
 
-          <div className="grid gap-6 lg:grid-cols-2">
-            <ChartWrapper title="Conversion funnel" subtitle={`${range} funnel stages`} loading={funnelQ.isLoading}>
+            <ChartWrapper title="Conversion funnel" subtitle={`${range} funnel stages`} loading={funnelQ.isLoading} exportFilename={`funnel-${range}`} exportData={(funnelQ.data?.funnel ?? []).map((s) => ({ label: s.stage, value: s.value }))}>
               {funnelQ.isError ? (
                 <QueryError onRetry={() => funnelQ.refetch()} />
               ) : !(funnelQ.data?.funnel ?? []).length ? (
                 <EmptyState title="No funnel data" description="Metrics not available yet." className="py-6" />
               ) : (
                 <LazyFunnelChart stages={funnelQ.data!.funnel} />
-              )}
-            </ChartWrapper>
-
-            <ChartWrapper title="Revenue trend" subtitle={`Daily revenue · ${range}`} loading={revenueQ.isLoading}>
-              {revenueQ.isError ? (
-                <QueryError onRetry={() => revenueQ.refetch()} />
-              ) : (
-                <LazyLineChart
-                  series={[
-                    {
-                      key: "revenue",
-                      name: "Revenue",
-                      color: CHART_COLORS.royal,
-                      data: revenueQ.data?.series ?? [],
-                    },
-                  ]}
-                  valueFormatter={(v) => formatINR(v, true)}
-                />
               )}
             </ChartWrapper>
           </div>
@@ -351,7 +393,16 @@ export function AnalyticsPage() {
             className="mt-4 rounded-card border border-border-hairline bg-navy-deep/40 p-4"
             data-testid="analytics-ai-result"
           >
-            <AiResultMeta modelProvider="AI" className="mb-3" />
+            <AiResultMeta
+              modelProvider="AI"
+              className="mb-3"
+              feedback={{
+                content: `${analysis.summary}\n\n${analysis.actions.map((a) => a.text).join("\n")}`,
+                feature: "analyze",
+                prompt: question || "Analyze performance",
+                clientId,
+              }}
+            />
             <Markdown
               content={`${analysis.summary}\n\n**Recommended actions:**\n${analysis.actions.map((a) => `- **[${a.type.toUpperCase()}]** ${a.text}`).join("\n")}`}
             />

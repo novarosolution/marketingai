@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import re
 from typing import Any
 
 from bson import ObjectId
@@ -18,11 +19,17 @@ class UpdateResult:
         self.matched_count = modified_count
 
 
+class DeleteResult:
+    def __init__(self, deleted_count: int = 0):
+        self.deleted_count = deleted_count
+
+
 class FakeCursor:
     def __init__(self, docs: list[dict]):
         self._docs = docs
         self._sort: list[tuple[str, int]] | None = None
         self._limit: int | None = None
+        self._skip: int = 0
 
     def sort(self, key, direction=None):
         if isinstance(key, list):
@@ -35,11 +42,17 @@ class FakeCursor:
         self._limit = n
         return self
 
+    def skip(self, n: int):
+        self._skip = n
+        return self
+
     async def to_list(self, length: int | None = None):
         docs = list(self._docs)
         if self._sort:
             for field, direction in reversed(self._sort):
                 docs.sort(key=lambda d: d.get(field) or "", reverse=direction < 0)
+        if self._skip:
+            docs = docs[self._skip :]
         cap = self._limit or length or len(docs)
         return docs[:cap]
 
@@ -71,13 +84,32 @@ class FakeCollection:
         for doc in docs:
             await self.insert_one(doc)
 
-    async def find_one(self, query: dict) -> dict | None:
-        for doc in self.docs.values():
-            if self._matches(doc, query):
-                return doc
-        return None
+    async def find_one(
+        self, query: dict, sort: list | None = None, projection: dict | None = None
+    ) -> dict | None:
+        doc: dict | None
+        if sort:
+            field, direction = sort[0]
+            docs = [d for d in self.docs.values() if self._matches(d, query)]
+            docs.sort(key=lambda d: d.get(field) or "", reverse=direction < 0)
+            doc = docs[0] if docs else None
+        else:
+            doc = None
+            for d in self.docs.values():
+                if self._matches(d, query):
+                    doc = d
+                    break
+        if not doc:
+            return None
+        if not projection:
+            return doc
+        out = {"_id": doc["_id"]}
+        for key, include in projection.items():
+            if include and key in doc:
+                out[key] = doc[key]
+        return out
 
-    def find(self, query: dict | None = None):
+    def find(self, query: dict | None = None, projection: dict | None = None):
         query = query or {}
         matched = [d for d in self.docs.values() if self._matches(d, query)]
         return FakeCursor(matched)
@@ -120,6 +152,20 @@ class FakeCollection:
     async def count_documents(self, query: dict) -> int:
         return len([d for d in self.docs.values() if self._matches(d, query)])
 
+    async def distinct(self, field: str, query: dict | None = None) -> list[Any]:
+        query = query or {}
+        seen: list[Any] = []
+        for doc in self.docs.values():
+            if not self._matches(doc, query):
+                continue
+            val = doc.get(field)
+            if val is not None and val not in seen:
+                seen.append(val)
+        return seen
+
+    def aggregate(self, pipeline: list[dict]):
+        return FakeAggregate(self, pipeline)
+
     async def delete_one(self, query: dict) -> UpdateResult:
         doc = await self.find_one(query)
         if doc:
@@ -127,14 +173,18 @@ class FakeCollection:
             return UpdateResult(1)
         return UpdateResult(0)
 
-    async def delete_many(self, query: dict) -> UpdateResult:
+    async def delete_many(self, query: dict) -> DeleteResult:
         to_del = [str(d["_id"]) for d in self.docs.values() if self._matches(d, query)]
         for k in to_del:
             del self.docs[k]
-        return UpdateResult(len(to_del))
+        return DeleteResult(len(to_del))
 
     def _matches(self, doc: dict, query: dict) -> bool:
         for key, val in query.items():
+            if key == "$and":
+                if not all(self._matches(doc, clause) for clause in val):
+                    return False
+                continue
             if key == "$or":
                 if not any(self._matches(doc, clause) for clause in val):
                     return False
@@ -153,13 +203,51 @@ class FakeCollection:
                 elif "$ne" in val:
                     if doc.get(key) == val["$ne"]:
                         return False
+                elif "$regex" in val:
+                    text = str(doc.get(key) or "")
+                    flags = re.I if val.get("$options", "").find("i") >= 0 else 0
+                    if not re.search(val["$regex"], text, flags):
+                        return False
                 elif "$lte" in val:
                     if not (doc.get(key) is not None and doc.get(key) <= val["$lte"]):
+                        return False
+                elif "$gte" in val:
+                    if not (doc.get(key) is not None and doc.get(key) >= val["$gte"]):
                         return False
                 continue
             if doc.get(key) != val:
                 return False
         return True
+
+
+class FakeAggregate:
+    def __init__(self, collection: FakeCollection, pipeline: list[dict]):
+        self._collection = collection
+        self._pipeline = pipeline
+
+    async def to_list(self, length: int | None = None):
+        docs = list(self._collection.docs.values())
+        grouped: list[dict] = []
+        for stage in self._pipeline:
+            if "$match" in stage:
+                docs = [d for d in docs if self._collection._matches(d, stage["$match"])]
+            elif "$group" in stage:
+                spec = stage["$group"]
+                if spec.get("_id") is None:
+                    acc = {"_id": None, "total": 0, "accepted": 0, "edited": 0, "rejected": 0}
+                    for doc in docs:
+                        acc["total"] += 1
+                        action = doc.get("userAction")
+                        if action == "accepted":
+                            acc["accepted"] += 1
+                        elif action == "edited":
+                            acc["edited"] += 1
+                        elif action in ("rejected", "discarded"):
+                            acc["rejected"] += 1
+                    grouped = [acc] if docs else []
+                    docs = grouped
+        cap = length or len(grouped or docs)
+        return (grouped or docs)[:cap]
 
 
 class FakeDB:

@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import logging
 from datetime import date
 
 from fastapi import APIRouter, Depends, HTTPException, Query, status
@@ -14,16 +15,18 @@ from app.models.ai_assistant import (
     AssistantCommandResponse,
     BriefingGenerateRequest,
     BriefingRead,
-    ProposedActionSummary,
 )
 from app.models.common import utc_now
 from app.models.conversation import Message
+from app.services.ai_agent import proposals_from_context, run_operations_agent
 from app.services.ai_briefing import generate_daily_briefing
-from app.services.ai_service import AIServiceError, run_agent_with_tools
-from app.services.ai_tools import ToolContext, execute_tool, get_tool_definitions
+from app.services.ai_data_query import _looks_like_data_query, answer_data_query
+from app.services.ai_service import AIServiceError, claude_invoke_available
 from app.utils.crud import get_doc_or_404, parse_object_id
 
 router = APIRouter(prefix="/ai/assistant", tags=["ai-assistant"])
+
+logger = logging.getLogger(__name__)
 
 
 def _ai_http_error(exc: AIServiceError) -> HTTPException:
@@ -56,15 +59,6 @@ async def assistant_command(
         )
         conv = await get_doc_or_404(db.conversations, str(insert.inserted_id))
 
-    ctx = ToolContext(
-        db=db,
-        user=user,
-        default_client_id=payload.client_id,
-    )
-
-    async def handler(name: str, tool_input: dict) -> str:
-        return await execute_tool(name, tool_input, ctx)
-
     claude_messages = [
         {"role": m["role"], "content": m["content"]}
         for m in conv.get("messages", [])
@@ -72,50 +66,62 @@ async def assistant_command(
     ]
     claude_messages.append({"role": "user", "content": payload.message})
 
-    try:
-        result = await run_agent_with_tools(
-            claude_messages,
-            get_tool_definitions(),
-            handler,
-            max_tokens=4096,
-        )
-    except AIServiceError as exc:
-        raise _ai_http_error(exc) from exc
-
     user_msg = Message(role="user", content=payload.message, ts=now)
-    assistant_msg = Message(role="assistant", content=result.reply, ts=utc_now())
     history = conv.get("messages", [])
-    history.extend(
-        [
-            user_msg.model_dump(by_alias=True, mode="json"),
-            assistant_msg.model_dump(by_alias=True, mode="json"),
-        ]
-    )
+    history.append(user_msg.model_dump(by_alias=True, mode="json"))
     await db.conversations.update_one(
         {"_id": conv["_id"]},
         {"$set": {"messages": history, "updatedAt": utc_now()}},
     )
 
-    proposed: list[ProposedActionSummary] = []
-    for pid in ctx.proposal_ids:
-        doc = await db.ai_proposals.find_one({"_id": parse_object_id(pid, "_id")})
-        if doc:
-            action = doc.get("action", {})
-            proposed.append(
-                ProposedActionSummary(
-                    _id=pid,
-                    kind=action.get("kind", ""),
-                    label=action.get("label", ""),
-                    risk=action.get("risk", "draft"),
-                    status="pending",
-                )
+    tools_used: list[str] = []
+    reply_text: str
+    ctx = None
+
+    try:
+        if payload.client_id and _looks_like_data_query(payload.message):
+            reply_text, _trace = await answer_data_query(
+                db,
+                client_id=payload.client_id,
+                question=payload.message,
+                team_id=user["teamId"],
+                user_id=user.get("_id"),
             )
+            tools_used = ["data_query"]
+        elif claude_invoke_available():
+            result, ctx = await run_operations_agent(
+                db,
+                user=user,
+                messages=claude_messages,
+                default_client_id=payload.client_id,
+            )
+            reply_text = result.reply
+            tools_used = result.tools_used
+        else:
+            raise AIServiceError("Claude is not configured for tool use.", status_code=503)
+    except AIServiceError as exc:
+        reply_text = (
+            "I couldn't reach the AI provider right now. Your message is saved — "
+            "please try again in a moment."
+        )
+        logger.warning("Assistant command failed: %s", exc)
+
+    assistant_msg = Message(
+        role="assistant", content=reply_text, ts=utc_now(), tools_used=tools_used
+    )
+    history.append(assistant_msg.model_dump(by_alias=True, mode="json"))
+    await db.conversations.update_one(
+        {"_id": conv["_id"]},
+        {"$set": {"messages": history, "updatedAt": utc_now()}},
+    )
+
+    proposed = await proposals_from_context(db, ctx) if ctx else []
 
     return AssistantCommandResponse(
         conversationId=str(conv["_id"]),
-        reply=result.reply,
+        reply=reply_text,
         proposedActions=proposed,
-        toolsUsed=result.tools_used,
+        toolsUsed=tools_used,
     )
 
 

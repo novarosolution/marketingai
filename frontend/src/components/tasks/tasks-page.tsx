@@ -1,6 +1,6 @@
 "use client";
 
-import { useMemo, useState } from "react";
+import { useMemo, useRef, useState } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { api } from "@/lib/api";
 import { useClient } from "@/contexts/client-context";
@@ -17,9 +17,10 @@ import type {
   User,
 } from "@/lib/types";
 import { RunPageShell } from "@/components/run/run-page-shell";
-import { Panel } from "@/components/ui/panel";
+import { AiResultMeta } from "@/components/ai/ai-result-meta";
 import { Btn } from "@/components/ui/btn";
 import { EmptyState } from "@/components/ui/empty-state";
+import { Panel } from "@/components/ui/panel";
 import { QueryError } from "@/components/ui/query-error";
 import { ListToolbar } from "@/components/ui/list-toolbar";
 import { Table } from "@/components/ui/table";
@@ -205,10 +206,11 @@ export function TasksPage() {
     },
     onSuccess: () => {
       queryClient.invalidateQueries({ queryKey: ["tasks", clientId] });
-      toast("Task deleted", "success");
     },
     onError: (e) => toast(getErrorMessage(e), "error"),
   });
+
+  const pendingDeleteRef = useRef<ReturnType<typeof setTimeout> | null>(null);
 
   const aiPrioritize = useMutation({
     mutationFn: async () => {
@@ -240,7 +242,27 @@ export function TasksPage() {
       message: `"${task.title}" will be permanently removed.`,
       confirmLabel: "Delete",
     });
-    if (ok) deleteTask.mutate(task._id);
+    if (!ok) return;
+
+    if (pendingDeleteRef.current) clearTimeout(pendingDeleteRef.current);
+
+    toast(`"${task.title}" deleted`, {
+      type: "success",
+      undo: {
+        label: "Undo",
+        onUndo: () => {
+          if (pendingDeleteRef.current) {
+            clearTimeout(pendingDeleteRef.current);
+            pendingDeleteRef.current = null;
+          }
+        },
+      },
+    });
+
+    pendingDeleteRef.current = setTimeout(() => {
+      deleteTask.mutate(task._id);
+      pendingDeleteRef.current = null;
+    }, 5000);
   };
 
   const renderTaskCard = (task: Task, status: string) => (
@@ -368,6 +390,13 @@ export function TasksPage() {
       {aiSuggestions && (
         <Panel title="AI priority suggestions" subtitle="Based on recent performance — focus on act items first">
           <p className="type-body text-text-secondary whitespace-pre-wrap mb-3">{aiSuggestions.summary}</p>
+          <AiResultMeta
+            feedback={{
+              content: `${aiSuggestions.summary}\n${aiSuggestions.actions.map((a) => `[${a.type}] ${a.text}`).join("\n")}`,
+              feature: "analyze",
+              clientId,
+            }}
+          />
           <ul className="space-y-1 text-sm">
             {aiSuggestions.actions.map((a) => (
               <li key={a.text} className={cn(a.type === "act" && "text-status-amber")}>

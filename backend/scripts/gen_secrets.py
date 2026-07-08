@@ -18,6 +18,7 @@ def main() -> None:
     print(f"JWT_REFRESH_SECRET={refresh}")
     print(f"ENCRYPTION_KEY={fernet}")
     print("\n# Optional — WhatsApp/Meta webhook verify token (pick any random string):")
+    print(f"META_WEBHOOK_VERIFY_TOKEN={secrets.token_urlsafe(24)}")
     print(f"WHATSAPP_VERIFY_TOKEN={secrets.token_urlsafe(24)}")
 
 

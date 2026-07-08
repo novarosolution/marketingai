@@ -8,6 +8,7 @@ import json
 import logging
 
 from app.config import settings
+from app.services.ai_providers.bedrock import bedrock_invoke_available, mark_bedrock_access_denied
 from app.services.ai_providers.base import ImageGenerateResult, ImageProvider
 from app.services.ai_service import AIServiceError
 
@@ -18,7 +19,7 @@ class BedrockImageProvider(ImageProvider):
     name = "bedrock"
 
     def is_available(self) -> bool:
-        return settings.bedrock_configured() and bool(settings.bedrock_image_model_id)
+        return bedrock_invoke_available() and bool(settings.bedrock_image_model_id)
 
     async def generate_image(
         self,
@@ -26,6 +27,7 @@ class BedrockImageProvider(ImageProvider):
         *,
         width: int = 1024,
         height: int = 1024,
+        **kwargs: object,
     ) -> ImageGenerateResult:
         if not self.is_available():
             raise AIServiceError("Bedrock image not configured", status_code=503)
@@ -66,6 +68,7 @@ class BedrockImageProvider(ImageProvider):
         except Exception as exc:
             err = str(exc)
             if "AccessDeniedException" in err or "not authorized" in err.lower():
+                mark_bedrock_access_denied()
                 raise AIServiceError(
                     "Bedrock model access not enabled — enable Titan in AWS Bedrock console",
                     status_code=403,

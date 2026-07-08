@@ -10,10 +10,10 @@ const config: Config = {
     extend: {
       colors: {
         navy: {
-          deep: "#060B18",
-          base: "#0B1426",
-          raised: "#101D35",
-          overlay: "#152847",
+          deep: "var(--navy-deep)",
+          base: "var(--navy-base)",
+          raised: "var(--navy-raised)",
+          overlay: "var(--navy-overlay)",
         },
         surface: {
           bg: "var(--surface-bg)",
@@ -21,29 +21,33 @@ const config: Config = {
           raised: "var(--surface-raised)",
         },
         accent: {
-          royal: "#2A6BFF",
-          cyan: "#22D3FF",
+          royal: "var(--accent-royal)",
+          cyan: "var(--accent-cyan)",
+          gold: "var(--accent-gold)",
           "royal-muted": "var(--accent-royal-muted)",
           "cyan-muted": "var(--accent-cyan-muted)",
         },
         status: {
-          green: "#28E07A",
-          amber: "#FFB43C",
-          red: "#FF6B6B",
-          info: "#5B9CFF",
+          green: "var(--status-green)",
+          amber: "var(--status-amber)",
+          red: "var(--status-red)",
+          info: "var(--status-info)",
         },
         text: {
-          primary: "#EEF4FF",
-          secondary: "#AEC0DE",
-          muted: "#8FA3BC",
-          disabled: "#5C6F88",
+          primary: "var(--text-primary)",
+          secondary: "var(--text-secondary)",
+          muted: "var(--text-muted)",
+          disabled: "var(--text-disabled)",
         },
         border: {
-          hairline: "rgba(140,170,220,0.13)",
-          DEFAULT: "rgba(140,170,220,0.18)",
-          strong: "rgba(140,170,220,0.28)",
+          hairline: "var(--border-hairline)",
+          DEFAULT: "var(--border-default)",
+          strong: "var(--border-strong)",
         },
-        divider: "rgba(140,170,220,0.10)",
+        divider: "var(--divider)",
+      },
+      ringOffsetColor: {
+        DEFAULT: "var(--ring-offset)",
       },
       spacing: {
         "0": "var(--space-0)",
@@ -63,8 +67,15 @@ const config: Config = {
         page: "var(--page-max-width)",
       },
       fontFamily: {
-        heading: ["var(--font-space-grotesk)", "sans-serif"],
-        body: ["var(--font-inter)", "sans-serif"],
+        heading: ["var(--font-plus-jakarta)", "sans-serif"],
+        body: ["var(--font-dm-sans)", "sans-serif"],
+      },
+      letterSpacing: {
+        tightest: "-0.035em",
+        tighter: "-0.025em",
+        tight: "-0.015em",
+        eyebrow: "0.12em",
+        label: "0.06em",
       },
       fontSize: {
         display: ["var(--font-display-size)", { lineHeight: "var(--font-display-lh)", fontWeight: "700" }],
@@ -77,7 +88,10 @@ const config: Config = {
       },
       backgroundImage: {
         "accent-gradient": "var(--gradient-accent)",
+        "surface-gradient": "var(--gradient-surface)",
         "danger-gradient": "var(--gradient-danger)",
+        "ambient-violet": "var(--ambient-violet)",
+        "ambient-cyan": "var(--ambient-cyan)",
       },
       borderRadius: {
         xs: "var(--radius-xs)",
@@ -94,6 +108,7 @@ const config: Config = {
         3: "var(--shadow-3)",
         4: "var(--shadow-4)",
         glow: "var(--shadow-glow)",
+        "glow-sm": "var(--shadow-glow-sm)",
         "glow-lg": "var(--shadow-glow-lg)",
         "glow-cyan": "var(--shadow-glow-cyan)",
         panel: "var(--shadow-panel)",

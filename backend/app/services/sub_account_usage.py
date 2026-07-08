@@ -7,6 +7,27 @@ from motor.motor_asyncio import AsyncIOMotorDatabase
 from app.models.common import utc_now
 from app.utils.crud import parse_object_id
 
+_RESOURCE_LABELS = {
+    "clients": "clients",
+    "workflows": "workflows",
+    "funnels": "funnels",
+    "ai": "AI calls",
+}
+
+_LIMIT_KEYS = {
+    "clients": "maxClients",
+    "workflows": "maxWorkflows",
+    "funnels": "maxFunnels",
+    "ai": "maxAiCallsMonthly",
+}
+
+_USAGE_KEYS = {
+    "clients": "clients",
+    "workflows": "workflows",
+    "funnels": "funnels",
+    "ai": "aiCallsMonth",
+}
+
 
 async def compute_usage(db: AsyncIOMotorDatabase, sub_account_id: str) -> dict:
     cid = parse_object_id(sub_account_id)
@@ -34,17 +55,42 @@ async def compute_usage(db: AsyncIOMotorDatabase, sub_account_id: str) -> dict:
     }
 
 
-async def check_client_limit(db: AsyncIOMotorDatabase, sub_account_id: str) -> None:
+async def check_sub_account_limit(
+    db: AsyncIOMotorDatabase,
+    sub_account_id: str,
+    resource: str,
+) -> None:
+    """Enforce sub-account usageLimits for clients, workflows, funnels, or AI calls."""
     from fastapi import HTTPException
+
+    if resource not in _RESOURCE_LABELS:
+        return
 
     sub = await db.sub_accounts.find_one({"_id": parse_object_id(sub_account_id)})
     if not sub:
         raise HTTPException(status_code=404, detail="Sub-account not found")
+
     limits = sub.get("usageLimits") or {}
     usage = await compute_usage(db, sub_account_id)
-    max_clients = limits.get("maxClients", 10)
-    if usage["clients"] >= max_clients:
+    limit_key = _LIMIT_KEYS[resource]
+    usage_key = _USAGE_KEYS[resource]
+    maximum = limits.get(limit_key, 10 if resource == "clients" else 999)
+    current = usage[usage_key]
+
+    if current >= maximum:
+        label = _RESOURCE_LABELS[resource]
         raise HTTPException(
             status_code=403,
-            detail=f"Client limit reached ({max_clients}). Upgrade your plan.",
+            detail=f"Sub-account {label} limit reached ({maximum}). Upgrade your plan.",
         )
+
+
+async def check_client_limit(db: AsyncIOMotorDatabase, sub_account_id: str) -> None:
+    await check_sub_account_limit(db, sub_account_id, "clients")
+
+
+async def sub_account_id_for_client(db: AsyncIOMotorDatabase, client_id: str) -> str | None:
+    client = await db.clients.find_one({"_id": parse_object_id(client_id)}, {"subAccountId": 1})
+    if not client or not client.get("subAccountId"):
+        return None
+    return str(client["subAccountId"])

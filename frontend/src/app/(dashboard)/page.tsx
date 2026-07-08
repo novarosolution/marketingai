@@ -1,7 +1,7 @@
 "use client";
 
-import { DashboardPage } from "@/components/dashboard/dashboard-page";
+import { CommandCenterPage } from "@/components/command-center/command-center-page";
 
 export default function Page() {
-  return <DashboardPage />;
+  return <CommandCenterPage />;
 }

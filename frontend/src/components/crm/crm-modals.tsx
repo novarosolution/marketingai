@@ -5,13 +5,11 @@ import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { api } from "@/lib/api";
 import { useToast, getErrorMessage } from "@/contexts/toast-context";
 import type {
-  Contact,
   ContactFieldDefinition,
   ContactFieldType,
   ContactImportResult,
   DuplicateGroup,
   ImportPreview,
-  LifecycleStage,
 } from "@/lib/types";
 import { Modal } from "@/components/ui/modal";
 import { Btn } from "@/components/ui/btn";
@@ -28,89 +26,7 @@ const CRM_FIELDS = [
   { key: "lifecycleStage", label: "Lifecycle stage" },
 ];
 
-const STAGES: LifecycleStage[] = ["lead", "mql", "sql", "customer", "lost"];
-
-export function CreateContactModal({
-  open,
-  onClose,
-  clientId,
-}: {
-  open: boolean;
-  onClose: () => void;
-  clientId: string;
-}) {
-  const { toast } = useToast();
-  const queryClient = useQueryClient();
-  const [name, setName] = useState("");
-  const [email, setEmail] = useState("");
-  const [phone, setPhone] = useState("");
-  const [stage, setStage] = useState<LifecycleStage>("lead");
-
-  useEffect(() => {
-    if (!open) {
-      setName("");
-      setEmail("");
-      setPhone("");
-      setStage("lead");
-    }
-  }, [open]);
-
-  const createMutation = useMutation({
-    mutationFn: async () => {
-      const { data } = await api.post<Contact>("/contacts", {
-        clientId,
-        name: name.trim(),
-        email: email.trim(),
-        phone: phone.trim(),
-        whatsapp: phone.trim(),
-        lifecycleStage: stage,
-        source: "manual",
-      });
-      return data;
-    },
-    onSuccess: () => {
-      toast("Contact created", "success");
-      queryClient.invalidateQueries({ queryKey: ["contacts"] });
-      onClose();
-    },
-    onError: (e) => toast(getErrorMessage(e), "error"),
-  });
-
-  return (
-    <Modal open={open} onClose={onClose} title="Add contact">
-      <div className="space-y-4 text-sm">
-        <FormField label="Name" name="name" required>
-          <Input value={name} onChange={(e) => setName(e.target.value)} placeholder="Full name" />
-        </FormField>
-        <FormField label="Email" name="email">
-          <Input type="email" value={email} onChange={(e) => setEmail(e.target.value)} placeholder="email@example.com" />
-        </FormField>
-        <FormField label="Phone / WhatsApp" name="phone">
-          <Input value={phone} onChange={(e) => setPhone(e.target.value)} placeholder="9876543210" />
-        </FormField>
-        <FormField label="Lifecycle stage" name="stage">
-          <Select value={stage} onChange={(e) => setStage(e.target.value as LifecycleStage)}>
-            {STAGES.map((s) => (
-              <option key={s} value={s}>{s.toUpperCase()}</option>
-            ))}
-          </Select>
-        </FormField>
-        <div className="flex justify-end gap-2">
-          <Btn variant="ghost" className="text-xs" onClick={onClose}>Cancel</Btn>
-          <Btn
-            variant="primary"
-            className="text-xs"
-            loading={createMutation.isPending}
-            disabled={!name.trim()}
-            onClick={() => createMutation.mutate()}
-          >
-            Create contact
-          </Btn>
-        </div>
-      </div>
-    </Modal>
-  );
-}
+export { CreateContactModal } from "@/components/crm/create-contact-modal";
 
 export function ImportMapperModal({
   open,

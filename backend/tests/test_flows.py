@@ -280,11 +280,12 @@ async def test_flow_d_client_onboarding():
         }
     )
 
-    with patch("app.services.sub_account_usage.check_client_limit", new_callable=AsyncMock):
+    with patch("app.services.billing.check_limits_for_client_create", new_callable=AsyncMock):
         new_id, counts = await create_client_from_template(
             db,
             sub_account_id=str(SUB_ACCOUNT_ID),
             template_client_id=str(TEMPLATE_ID),
+            team_id=TEAM_ID,
             name="New Onboarded Client",
             industry="Fitness",
             client_type="service",

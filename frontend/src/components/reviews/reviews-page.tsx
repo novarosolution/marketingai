@@ -14,6 +14,7 @@ import { QueryError } from "@/components/ui/query-error";
 import { useConfirm } from "@/components/ui/modal";
 import { CHART_COLORS } from "@/components/charts/chart-theme";
 import { ChartWrapper, LazyLineChart } from "@/components/ui/chart-wrapper";
+import { AiFeedbackBar } from "@/components/ai/ai-feedback-bar";
 import { cn } from "@/lib/cn";
 
 type SourceFilter = "all" | "google" | "fb";
@@ -337,6 +338,14 @@ export function ReviewsPage() {
                     placeholder="Write a public reply…"
                     className="w-full rounded-card border border-border-hairline bg-navy-deep/60 px-3 py-2 text-sm"
                   />
+                  {replyDraft.trim() && (
+                    <AiFeedbackBar
+                      content={replyDraft}
+                      feature="social"
+                      prompt={selectedReview.text}
+                      clientId={clientId}
+                    />
+                  )}
                   <div className="flex flex-wrap gap-2">
                     <Btn
                       variant="ghost"

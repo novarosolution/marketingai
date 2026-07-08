@@ -55,14 +55,20 @@ async def test_assistant_command_mocked(
         "app.routers.ai_assistant.get_doc_or_404",
         new_callable=AsyncMock,
         return_value=conv_doc,
+    ), patch(
+        "app.routers.ai_assistant.claude_invoke_available",
+        return_value=True,
     ):
         with patch(
-            "app.routers.ai_assistant.run_agent_with_tools",
+            "app.routers.ai_assistant.run_operations_agent",
             new_callable=AsyncMock,
         ) as mock_agent:
-            mock_agent.return_value = AgentResult(
-                reply="Spice&Co leads are stable this week.",
-                tools_used=["list_clients"],
+            mock_agent.return_value = (
+                AgentResult(
+                    reply="Spice&Co leads are stable this week.",
+                    tools_used=["list_clients"],
+                ),
+                MagicMock(),
             )
             res = await client.post(
                 "/api/ai/assistant/command",

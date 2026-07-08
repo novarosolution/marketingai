@@ -122,6 +122,7 @@ async def create_client_from_template(
     *,
     sub_account_id: str,
     template_client_id: str,
+    team_id,
     name: str,
     industry: str,
     client_type: str,
@@ -131,11 +132,17 @@ async def create_client_from_template(
     include_funnels: bool,
     include_content: bool,
 ) -> tuple[str, dict[str, int]]:
-    from app.services.sub_account_usage import check_client_limit
+    from app.services.billing import check_limits_for_client_create
 
     await get_doc_or_404(db.sub_accounts, sub_account_id)
     template = await get_doc_or_404(db.clients, template_client_id)
-    await check_client_limit(db, sub_account_id)
+    await check_limits_for_client_create(
+        db,
+        team_id,
+        sub_account_id,
+        extra_workflows=1 if include_workflows else 0,
+        extra_funnels=1 if include_funnels else 0,
+    )
 
     now = utc_now()
     slug = _slugify(name)

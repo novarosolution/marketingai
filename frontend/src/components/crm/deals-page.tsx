@@ -1,6 +1,7 @@
 "use client";
 
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { useRouter, useSearchParams } from "next/navigation";
 import {
   useMutation,
   useQuery,
@@ -15,11 +16,13 @@ import { api } from "@/lib/api";
 import { useClient } from "@/contexts/client-context";
 import { useToast, getErrorMessage } from "@/contexts/toast-context";
 import { useDebouncedValue } from "@/hooks/use-debounced-value";
+import { useDrawerUrl } from "@/hooks/use-drawer-url";
 import { usePermissions } from "@/hooks/use-permissions";
 import { useReducedMotion } from "@/hooks/use-reduced-motion";
 import type {
   Deal,
   DealsAtRiskResponse,
+  DealsPredictionResponse,
   DealStats,
   Paginated,
   Pipeline,
@@ -29,17 +32,18 @@ import { formatINR, formatShortDate } from "@/lib/format";
 import { Panel } from "@/components/ui/panel";
 import { Btn } from "@/components/ui/btn";
 import { KpiCard } from "@/components/ui/kpi-card";
-import { EmptyState } from "@/components/ui/empty-state";
+import { ModuleEmptyState } from "@/components/onboarding/module-empty-state";
 import { PanelSkeleton } from "@/components/ui/skeleton";
 import { ListToolbar, type ListViewMode } from "@/components/ui/list-toolbar";
 import { Pagination } from "@/components/ui/pagination";
-import { QueryError } from "@/components/ui/query-error";
+import { AsyncContent } from "@/components/ui/loading-state";
+import { DealStatusBadge } from "@/components/ui/status-badge";
 import { Table } from "@/components/ui/table";
-import { Badge } from "@/components/ui/badge";
 import { GrowPageShell } from "@/components/grow/grow-page-shell";
 import { useConfirm } from "@/components/ui/modal";
 import { cn } from "@/lib/cn";
-import { ContextUsedExpander } from "@/components/ai/context-used-expander";
+import { AiResultMeta } from "@/components/ai/ai-result-meta";
+import { PredictionCard } from "@/components/predictions/prediction-card";
 import {
   CreateDealModal,
   DealDrawer,
@@ -199,9 +203,9 @@ export function DealsPage() {
   const [dragging, setDragging] = useState<string | null>(null);
   const [dropTarget, setDropTarget] = useState<string | null>(null);
   const [aiResult, setAiResult] = useState<DealsAtRiskResponse | null>(null);
-  const [selectedDeal, setSelectedDeal] = useState<Deal | null>(null);
-  const [drawerOpen, setDrawerOpen] = useState(false);
   const [createOpen, setCreateOpen] = useState(false);
+  const router = useRouter();
+  const searchParams = useSearchParams();
   const [lostDeal, setLostDeal] = useState<Deal | null>(null);
   const boardRef = useRef<HTMLDivElement>(null);
 
@@ -221,11 +225,38 @@ export function DealsPage() {
     [pipelines, pipelineId]
   );
 
+  const dealDrawer = useDrawerUrl<Deal>({
+    paramKey: "deal",
+    fetchById: async (id) => {
+      const { data } = await api.get<Deal>(`/deals/${id}`);
+      return data;
+    },
+    enabled: !!clientId,
+  });
+
+  useEffect(() => {
+    if (searchParams.get("create") === "deal" && clientId && pipeline) {
+      setCreateOpen(true);
+      router.replace("/deals", { scroll: false });
+    }
+  }, [searchParams, clientId, pipeline, router]);
+
   useEffect(() => {
     if (pipelines?.length && !pipelineId) {
       setPipelineId(pipelines[0]._id);
     }
   }, [pipelines, pipelineId]);
+
+  const { data: dealPredictions, isLoading: dealPredLoading } = useQuery({
+    queryKey: ["predictions", "deals", clientId],
+    queryFn: async () => {
+      const { data } = await api.get<DealsPredictionResponse>("/predictions/deals", {
+        params: { clientId, includeNarrative: true },
+      });
+      return data;
+    },
+    enabled: !!clientId,
+  });
 
   const kanbanKey = ["deals-kanban", clientId, pipeline?._id] as const;
   const listKey = [
@@ -342,7 +373,7 @@ export function DealsPage() {
     },
     onSuccess: () => {
       toast("Deal marked won", "success");
-      setDrawerOpen(false);
+      dealDrawer.close();
       queryClient.invalidateQueries({ queryKey: ["deals"] });
       queryClient.invalidateQueries({ queryKey: ["deals-stats"] });
     },
@@ -425,7 +456,7 @@ export function DealsPage() {
       subtitle="Kanban pipeline, weighted forecast, rotting alerts, and invoice handoff"
       action={
         canWrite && pipeline ? (
-          <Btn className="text-xs" data-testid="new-deal-btn" onClick={() => setCreateOpen(true)}>
+          <Btn variant="primary" className="text-xs" data-testid="new-deal-btn" onClick={() => setCreateOpen(true)}>
             New deal
           </Btn>
         ) : undefined
@@ -536,6 +567,36 @@ export function DealsPage() {
         </div>
       )}
 
+      {(dealPredLoading || (dealPredictions?.items.length ?? 0) > 0) && (
+        <Panel
+          title="Win probability & at-risk deals"
+          subtitle="Estimates from pipeline data + Brain"
+          data-testid="deals-predictions-panel"
+        >
+          {dealPredLoading ? (
+            <PanelSkeleton rows={4} />
+          ) : (
+            <div className="space-y-3">
+              {dealPredictions?.items
+                .filter((d) => d.atRisk || d.winProbability >= 60)
+                .slice(0, 4)
+                .map((item) => (
+                  <PredictionCard
+                    key={item.entityId}
+                    prediction={item}
+                    clientId={clientId!}
+                    entityId={item.entityId}
+                    compact
+                  />
+                ))}
+              {!dealPredictions?.items.some((d) => d.atRisk || d.winProbability >= 60) && (
+                <p className="text-sm text-text-muted">No high-priority deal signals right now.</p>
+              )}
+            </div>
+          )}
+        </Panel>
+      )}
+
       <Panel
         title={pipeline?.name ?? "Deals pipeline"}
         subtitle={`${client?.name ?? "Client"} · ${stats?.openCount ?? 0} open · ${stats?.wonCount ?? 0} won · ${stats?.lostCount ?? 0} lost`}
@@ -551,17 +612,34 @@ export function DealsPage() {
           </Btn>
         }
       >
-        {loading ? (
-          <PanelSkeleton rows={5} />
-        ) : error ? (
-          <QueryError
-            message={getErrorMessage(error)}
-            onRetry={() => (view === "kanban" ? refetchKanban() : refetchList())}
+        <AsyncContent
+          isLoading={loading}
+          isError={!!error}
+          errorMessage={getErrorMessage(error)}
+          onRetry={() => (view === "kanban" ? refetchKanban() : refetchList())}
+          skeletonRows={5}
+        >
+        {!pipeline ? (
+          <ModuleEmptyState
+            preset="deals-no-pipeline"
+            action={
+              canWrite ? (
+                <Btn variant="primary" onClick={() => setCreateOpen(true)}>
+                  Create deal
+                </Btn>
+              ) : undefined
+            }
           />
-        ) : !pipeline ? (
-          <EmptyState
-            title="No pipeline"
-            description="Create a pipeline for this client to track deals."
+        ) : view === "kanban" && openDeals.length === 0 && !debouncedSearch && !stageFilter ? (
+          <ModuleEmptyState
+            preset="deals-empty"
+            action={
+              canWrite ? (
+                <Btn variant="primary" data-testid="create-deal-btn" onClick={() => setCreateOpen(true)}>
+                  Create your first deal
+                </Btn>
+              ) : undefined
+            }
           />
         ) : view === "kanban" ? (
           <>
@@ -583,10 +661,7 @@ export function DealsPage() {
                             : true
                         )
                   }
-                  onOpenDeal={(d) => {
-                    setSelectedDeal(d);
-                    setDrawerOpen(true);
-                  }}
+                  onOpenDeal={(d) => dealDrawer.openRecord(d)}
                   onDragEnd={handleDragEnd}
                   onDrag={(_, info) => setDropTarget(resolveDropStage(info))}
                   dragging={dragging}
@@ -605,7 +680,16 @@ export function DealsPage() {
             )}
           </>
         ) : listData && listData.items.length === 0 ? (
-          <EmptyState title="No deals match" description="Try adjusting filters or create a deal." />
+          <ModuleEmptyState
+            preset={debouncedSearch || stageFilter || statusFilter ? "deals-filtered" : "deals-empty"}
+            action={
+              canWrite ? (
+                <Btn variant="primary" onClick={() => setCreateOpen(true)}>
+                  {debouncedSearch || stageFilter || statusFilter ? "Create deal" : "Create your first deal"}
+                </Btn>
+              ) : undefined
+            }
+          />
         ) : (
           <>
             <Table<Deal>
@@ -620,10 +704,7 @@ export function DealsPage() {
                     <button
                       type="button"
                       className="text-left text-text-primary hover:text-accent-cyan"
-                      onClick={() => {
-                        setSelectedDeal(deal);
-                        setDrawerOpen(true);
-                      }}
+                      onClick={() => dealDrawer.openRecord(deal)}
                     >
                       {deal.title}
                     </button>
@@ -648,20 +729,7 @@ export function DealsPage() {
                   key: "status",
                   header: "Status",
                   render: (deal) => (
-                    <Badge
-                      variant={
-                        deal.status === "won"
-                          ? "success"
-                          : deal.status === "lost"
-                            ? "danger"
-                            : deal.isRotting
-                              ? "warning"
-                              : "default"
-                      }
-                      size="sm"
-                    >
-                      {deal.status}
-                    </Badge>
+                    <DealStatusBadge status={deal.status} rotting={deal.isRotting} />
                   ),
                 },
                 {
@@ -691,6 +759,7 @@ export function DealsPage() {
             )}
           </>
         )}
+        </AsyncContent>
       </Panel>
 
       {aiResult && (
@@ -701,8 +770,10 @@ export function DealsPage() {
           data-testid="deals-at-risk-result"
         >
           <h3 className="font-heading text-base font-semibold">At-risk deals (AI)</h3>
-          <p className="mt-2 text-sm text-text-secondary">{aiResult.summary}</p>
-          <ContextUsedExpander contextUsed={aiResult.contextUsed} />
+          <AiResultMeta
+            contextUsed={aiResult.contextUsed}
+            feedback={{ content: aiResult.summary, feature: "deals_at_risk", clientId }}
+          />
         </motion.div>
       )}
 
@@ -716,13 +787,15 @@ export function DealsPage() {
       )}
 
       <DealDrawer
-        deal={selectedDeal}
-        open={drawerOpen}
-        onClose={() => setDrawerOpen(false)}
+        deal={dealDrawer.record}
+        open={dealDrawer.open}
+        onClose={dealDrawer.close}
+        loading={dealDrawer.loading}
+        pipeline={pipeline}
         onMarkWon={(d) => markWon.mutate(d._id)}
         onMarkLost={(d) => {
           setLostDeal(d);
-          setDrawerOpen(false);
+          dealDrawer.close();
         }}
       />
 

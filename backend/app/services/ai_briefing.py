@@ -8,9 +8,9 @@ from motor.motor_asyncio import AsyncIOMotorDatabase
 
 from app.models.ai_assistant import BriefingPlanB, BriefingPriority
 from app.models.common import utc_now
-from app.services.ai_generator import generate_json
+from app.services.ai_client_context import ROLE_BRIEFING, client_aware_json
 from app.services.ai_proposals import create_proposal
-from app.services.context import format_client_context, get_client_doc, summarize_client_metrics
+from app.services.context import summarize_client_metrics
 from app.utils.crud import parse_object_id
 
 
@@ -32,27 +32,25 @@ async def generate_daily_briefing(
         if existing:
             return existing
 
-    client = await get_client_doc(db, client_id)
-    metrics = await summarize_client_metrics(db, client_id, days=30)
     metrics_7 = await summarize_client_metrics(db, client_id, days=7)
 
-    prompt = (
+    user_prompt = (
         f"Generate a daily marketing briefing for the agency team.\n\n"
-        f"Client:\n{format_client_context(client)}\n\n"
-        f"30-day metrics:\n{metrics}\n\n"
         f"7-day metrics:\n{metrics_7}\n\n"
         "Return ONLY valid JSON:\n"
         "{\n"
-        '  "summary": "2-3 sentence executive summary",\n'
+        '  "summary": "2-3 sentence executive summary referencing client services and goals",\n'
         '  "priorities": [\n'
-        '    {"rank":1,"title":"...","detail":"specific action","type":"good|warn|act"}\n'
+        '    {"rank":1,"title":"...","detail":"specific action using client USPs/offerings","type":"good|warn|act"}\n'
         "  ],\n"
         '  "planB": {"trigger":"when X underperforms","action":"do Y instead","expectedImpact":"..."}\n'
         "}\n"
         "Provide 3-5 priorities sorted by rank. Include planB when any metric is weak."
     )
 
-    data = await generate_json(prompt, max_tokens=2000)
+    data, ctx_used, _guardrails = await client_aware_json(
+        db, client_id, ROLE_BRIEFING, user_prompt, max_tokens=2000, feature="briefing", user=user
+    )
     summary = data.get("summary", "")
     priorities_raw = data.get("priorities", [])[:5]
     plan_b_raw = data.get("planB")
@@ -119,6 +117,7 @@ async def generate_daily_briefing(
         "planB": plan_b.model_dump(by_alias=True, mode="json") if plan_b else None,
         "insightIds": insight_ids,
         "proposalIds": proposal_ids,
+        "contextUsed": ctx_used.model_dump(by_alias=True, mode="json") if ctx_used else None,
         "createdAt": now,
     }
     result = await db.briefings.insert_one(briefing_doc)

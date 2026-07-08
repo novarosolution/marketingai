@@ -53,7 +53,20 @@ class NotificationPrefs(MongoModel):
     email_briefing: bool = Field(default=True, alias="emailBriefing")
     email_approvals: bool = Field(default=True, alias="emailApprovals")
     in_app_all: bool = Field(default=True, alias="inAppAll")
+    in_app_approvals: bool = Field(default=True, alias="inAppApprovals")
+    in_app_deals_at_risk: bool = Field(default=True, alias="inAppDealsAtRisk")
+    in_app_messages: bool = Field(default=True, alias="inAppMessages")
+    in_app_reminders: bool = Field(default=True, alias="inAppReminders")
+    in_app_system: bool = Field(default=True, alias="inAppSystem")
+    in_app_mentions: bool = Field(default=True, alias="inAppMentions")
+    in_app_tasks: bool = Field(default=True, alias="inAppTasks")
     digest_daily: bool = Field(default=False, alias="digestDaily")
+    push_enabled: bool = Field(default=True, alias="pushEnabled")
+    push_approvals: bool = Field(default=True, alias="pushApprovals")
+    push_deals_at_risk: bool = Field(default=True, alias="pushDealsAtRisk")
+    push_messages: bool = Field(default=True, alias="pushMessages")
+    push_appointments: bool = Field(default=True, alias="pushAppointments")
+    push_briefing: bool = Field(default=True, alias="pushBriefing")
 
 
 class ApiKeyCreate(MongoModel):

@@ -16,6 +16,49 @@ logger = logging.getLogger(__name__)
 
 MENTION_PATTERN = re.compile(r"@([\w.+-]+@[\w.-]+\.\w+|[\w.-]+)")
 
+IN_APP_TYPE_PREFS: dict[str, str] = {
+    "approval": "inAppApprovals",
+    "deal_at_risk": "inAppDealsAtRisk",
+    "deal_risk": "inAppDealsAtRisk",
+    "message": "inAppMessages",
+    "reminder": "inAppReminders",
+    "task_due": "inAppReminders",
+    "appointment": "inAppReminders",
+    "system": "inAppSystem",
+    "daily_briefing": "inAppSystem",
+    "activity": "inAppSystem",
+    "mention": "inAppMentions",
+    "comment": "inAppMentions",
+    "task_assigned": "inAppTasks",
+}
+
+EMAIL_TYPE_PREFS: dict[str, str] = {
+    "approval": "emailApprovals",
+    "mention": "emailMentions",
+    "comment": "emailMentions",
+    "task_assigned": "emailTasks",
+    "task_due": "emailTasks",
+    "daily_briefing": "emailBriefing",
+}
+
+
+def _in_app_enabled(user: dict, ntype: str) -> bool:
+    prefs = user.get("notificationPrefs") or {}
+    if prefs.get("inAppAll") is False:
+        return False
+    key = IN_APP_TYPE_PREFS.get(ntype)
+    if key and prefs.get(key) is False:
+        return False
+    return True
+
+
+def _email_enabled(user: dict, ntype: str) -> bool:
+    prefs = user.get("notificationPrefs") or {}
+    key = EMAIL_TYPE_PREFS.get(ntype)
+    if key and prefs.get(key) is False:
+        return False
+    return True
+
 
 async def resolve_mentions(
     db: AsyncIOMotorDatabase,
@@ -62,6 +105,12 @@ async def notify_user(
     if not user:
         return
 
+    in_app = _in_app_enabled(user, ntype)
+    email_ok = send_email_alert and _email_enabled(user, ntype) and user.get("email")
+
+    if not in_app and not email_ok:
+        return
+
     doc = {
         "userId": parse_object_id(user_id),
         "clientId": client_id,
@@ -73,9 +122,11 @@ async def notify_user(
         "emailSent": False,
         "createdAt": utc_now(),
     }
-    result = await db.notifications.insert_one(doc)
+    result = None
+    if in_app:
+        result = await db.notifications.insert_one(doc)
 
-    if send_email_alert and user.get("email"):
+    if email_ok and user.get("email"):
         try:
             html = f"<p>{body or title}</p>"
             if link:
@@ -85,12 +136,32 @@ async def notify_user(
                 subject=f"Novaro: {title}",
                 html=html,
             )
-            await db.notifications.update_one(
-                {"_id": result.inserted_id},
-                {"$set": {"emailSent": True}},
-            )
+            if result:
+                await db.notifications.update_one(
+                    {"_id": result.inserted_id},
+                    {"$set": {"emailSent": True}},
+                )
         except Exception:
             logger.exception("Notification email failed for user %s", user_id)
+
+    if not in_app:
+        return
+
+    try:
+        from app.services.push_service import send_push_to_user, PUSH_TYPE_PREFS
+
+        push_type = ntype if ntype in PUSH_TYPE_PREFS else "approval"
+        await send_push_to_user(
+            db,
+            user_id=user_id,
+            ntype=push_type,
+            title=title,
+            body=body or title,
+            url=link or "/",
+            tag=ntype,
+        )
+    except Exception:
+        logger.debug("Push notification skipped for user %s", user_id)
 
 
 async def notify_mentions(

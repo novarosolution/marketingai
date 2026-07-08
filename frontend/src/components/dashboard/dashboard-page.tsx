@@ -6,6 +6,7 @@ import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { api } from "@/lib/api";
 import { liveQueryOptions } from "@/lib/live-polling";
 import { formatINR, formatNumber } from "@/lib/format";
+import { alignPriorSeries } from "@/lib/chart-export";
 import type {
   ChannelsResponse,
   CrmSummary,
@@ -26,20 +27,23 @@ import { AiBriefingPanel } from "@/components/ai/ai-briefing-panel";
 import { RangeToggle } from "@/components/ui/range-toggle";
 import { QueryError } from "@/components/ui/query-error";
 import { EmptyState } from "@/components/ui/empty-state";
-import { CHART_COLORS } from "@/components/charts/chart-theme";
-import {
-  ChartSkeleton,
-  KpiSkeleton,
-  PanelSkeleton,
-} from "@/components/ui/skeleton";
+import { ModuleEmptyState } from "@/components/onboarding/module-empty-state";
+import { Tooltip } from "@/components/ui/tooltip";
+import { CHART_COLORS, CHART_HEX } from "@/components/charts/chart-theme";
+import { DashboardInsightNote } from "@/components/charts/dashboard-insight-note";
 import {
   ChartWrapper,
-  LazyDonutChart,
+  LazyBarChart,
   LazyFunnelChart,
   LazyLineChart,
 } from "@/components/ui/chart-wrapper";
 import { DashboardKpiCard } from "@/components/dashboard/dashboard-kpi-card";
 import { cn } from "@/lib/cn";
+import {
+  ChartSkeleton,
+  KpiSkeleton,
+  PanelSkeleton,
+} from "@/components/ui/skeleton";
 
 const RANGE_STORAGE_KEY = "novaro-dashboard-range";
 
@@ -55,6 +59,7 @@ export function DashboardPage() {
   const queryClient = useQueryClient();
   const [range, setRange] = useState<RangeKey>("30d");
   const [refreshing, setRefreshing] = useState(false);
+  const [revenueCompare, setRevenueCompare] = useState(false);
 
   useEffect(() => {
     const stored = localStorage.getItem(RANGE_STORAGE_KEY) as RangeKey | null;
@@ -116,10 +121,10 @@ export function DashboardPage() {
   });
 
   const revenueTsQ = useQuery({
-    queryKey: ["timeseries", clientId, "revenue", range],
+    queryKey: ["timeseries", clientId, "revenue", range, revenueCompare],
     queryFn: async () => {
       const { data } = await api.get<TimeseriesResponse>("/analytics/timeseries", {
-        params: { clientId, metric: "revenue", range },
+        params: { clientId, metric: "revenue", range, includePrior: revenueCompare },
       });
       return data;
     },
@@ -192,12 +197,11 @@ export function DashboardPage() {
 
   if (!clientLoading && !clientId) {
     return (
-      <EmptyState
-        title="No client selected"
-        description="Choose a client from the header switcher to view their command center."
+      <ModuleEmptyState
+        preset="no-client"
         action={
           <Link href="/clients">
-            <Btn variant="primary">Manage clients</Btn>
+            <Btn variant="primary">Add a client</Btn>
           </Link>
         }
       />
@@ -230,10 +234,14 @@ export function DashboardPage() {
           )}
         </div>
         <div className="flex flex-wrap items-center gap-2">
-          <RangeToggle value={range} onChange={handleRangeChange} />
-          <Btn variant="ghost" size="sm" onClick={() => void refreshAll()} disabled={refreshing}>
-            {refreshing ? "Refreshing…" : "Refresh"}
-          </Btn>
+          <Tooltip content="Compare KPIs and charts across 7 days to 6 months">
+            <RangeToggle value={range} onChange={handleRangeChange} />
+          </Tooltip>
+          <Tooltip content="Pull latest metrics from connected integrations">
+            <Btn variant="ghost" size="sm" onClick={() => void refreshAll()} disabled={refreshing}>
+              {refreshing ? "Refreshing…" : "Refresh"}
+            </Btn>
+          </Tooltip>
           {client && (
             <DownloadReportBtn
               clientId={client._id}
@@ -245,7 +253,11 @@ export function DashboardPage() {
         </div>
       </div>
 
-      {/* KPI row */}
+      {overview && !overviewQ.isLoading && (
+        <DashboardInsightNote range={range} overview={overview} />
+      )}
+
+      {/* KPI row — revenue first */}
       <div
         className="grid gap-3 sm:grid-cols-2 xl:grid-cols-3 2xl:grid-cols-6"
         data-testid="dashboard-kpis"
@@ -259,8 +271,18 @@ export function DashboardPage() {
         ) : overview && crm ? (
           <>
             <DashboardKpiCard
-              testId="kpi-leads"
+              testId="kpi-revenue"
               index={0}
+              label="Revenue"
+              value={overview.kpis.revenue}
+              format={(n) => formatINR(n, true)}
+              delta={overview.deltas.revenue}
+              sparkline={revenueTsQ.data?.series}
+              sparkColor={CHART_COLORS.royal}
+            />
+            <DashboardKpiCard
+              testId="kpi-leads"
+              index={1}
               label="Leads"
               value={overview.kpis.leads}
               format={formatNumber}
@@ -270,21 +292,11 @@ export function DashboardPage() {
             />
             <DashboardKpiCard
               testId="kpi-deals"
-              index={1}
+              index={2}
               label="Open deals"
               value={crm.openDeals}
               format={formatNumber}
               sparkline={undefined}
-            />
-            <DashboardKpiCard
-              testId="kpi-revenue"
-              index={2}
-              label="Revenue"
-              value={overview.kpis.revenue}
-              format={(n) => formatINR(n, true)}
-              delta={overview.deltas.revenue}
-              sparkline={revenueTsQ.data?.series}
-              sparkColor={CHART_COLORS.royal}
             />
             <DashboardKpiCard
               testId="kpi-mql"
@@ -307,6 +319,7 @@ export function DashboardPage() {
               value={overview.kpis.spend}
               format={(n) => formatINR(n, true)}
               delta={overview.deltas.spend}
+              higherIsBetter={false}
               sparkline={spendTsQ.data?.series}
               sparkColor={CHART_COLORS.amber}
             />
@@ -355,7 +368,20 @@ export function DashboardPage() {
           ) : leadsTsQ.isLoading || revenueTsQ.isLoading ? (
             <ChartSkeleton />
           ) : (
-            <ChartWrapper title="Revenue trend" subtitle={`Last ${range} · daily`}>
+            <ChartWrapper
+              title="Revenue & leads"
+              subtitle={`Last ${range} · daily`}
+              range={range}
+              onRangeChange={handleRangeChange}
+              compare={revenueCompare}
+              onCompareChange={setRevenueCompare}
+              showCompare
+              exportFilename={`dashboard-revenue-${range}`}
+              exportData={(revenueTsQ.data?.series ?? []).map((p) => ({
+                label: p.date,
+                value: p.value,
+              }))}
+            >
               <LazyLineChart
                 series={[
                   {
@@ -370,6 +396,20 @@ export function DashboardPage() {
                     color: CHART_COLORS.cyan,
                     data: leadsTsQ.data?.series ?? [],
                   },
+                  ...(revenueCompare && revenueTsQ.data?.priorSeries?.length
+                    ? [
+                        {
+                          key: "priorRevenue",
+                          name: "Prior revenue",
+                          color: CHART_HEX.axis,
+                          dashed: true,
+                          data: alignPriorSeries(
+                            revenueTsQ.data.series,
+                            revenueTsQ.data.priorSeries
+                          ),
+                        },
+                      ]
+                    : []),
                 ]}
                 valueFormatter={(v) => formatINR(v, true)}
               />
@@ -381,7 +421,15 @@ export function DashboardPage() {
           ) : funnelQ.isError ? (
             <QueryError onRetry={() => funnelQ.refetch()} />
           ) : (
-            <ChartWrapper title="Pipeline funnel" subtitle="Reach → customers">
+            <ChartWrapper
+              title="Pipeline funnel"
+              subtitle="Reach → customers"
+              exportFilename={`funnel-${range}`}
+              exportData={(funnelQ.data?.funnel ?? []).map((s) => ({
+                label: s.stage,
+                value: s.value,
+              }))}
+            >
               <LazyFunnelChart stages={funnelQ.data?.funnel ?? []} />
             </ChartWrapper>
           )}
@@ -393,13 +441,22 @@ export function DashboardPage() {
           ) : channelsQ.isError ? (
             <QueryError onRetry={() => channelsQ.refetch()} />
           ) : channelsQ.data && channelsQ.data.channels.length > 0 ? (
-            <ChartWrapper title="Channel performance" subtitle={`Spend share · ${range}`}>
-              <LazyDonutChart
+            <ChartWrapper
+              title="Channel ROAS"
+              subtitle={`By channel · ${range}`}
+              exportFilename={`channels-${range}`}
+              exportData={channelsQ.data.channels.map((c) => ({
+                label: c.channel,
+                value: c.roas,
+              }))}
+            >
+              <LazyBarChart
                 data={channelsQ.data.channels.map((c) => ({
-                  name: c.channel,
-                  value: c.spend,
+                  label: c.channel,
+                  value: c.roas,
                 }))}
-                height={160}
+                valueFormatter={(v) => `${v.toFixed(2)}x`}
+                height={180}
               />
               <ul className="mt-3 space-y-1">
                 {channelsQ.data.channels.slice(0, 5).map((c) => (

@@ -6,7 +6,12 @@ from html import escape
 from typing import Any
 
 
-def compile_blocks_to_html(blocks: list[dict], *, primary: str = "#2A6BFF") -> str:
+def compile_blocks_to_html(
+    blocks: list[dict],
+    *,
+    primary: str = "#2A6BFF",
+    footer_html: str = "",
+) -> str:
     parts: list[str] = [
         '<div style="font-family:Inter,Arial,sans-serif;max-width:600px;margin:0 auto;'
         'background:#ffffff;color:#1a1a2e;">'
@@ -47,12 +52,13 @@ def compile_blocks_to_html(blocks: list[dict], *, primary: str = "#2A6BFF") -> s
             parts.append(
                 '<hr style="border:none;border-top:1px solid #e2e8f0;margin:16px 24px;" />'
             )
-    parts.append(
+    footer = footer_html or (
         '<div style="padding:16px 24px;font-size:11px;color:#94a3b8;text-align:center;">'
         "You received this email because you opted in. "
         '<a href="{{unsubscribe_url}}" style="color:#64748b;">Unsubscribe</a>'
-        "</div></div>"
+        "</div>"
     )
+    parts.append(f"{footer}</div>")
     return "".join(parts)
 
 

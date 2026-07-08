@@ -22,12 +22,98 @@ class Settings(BaseSettings):
     rate_limit_per_minute: int = 120
     auth_rate_limit_per_minute: int = 10
     cors_origins: str = ""
+    # Run APScheduler jobs in this process (set false on extra backend replicas)
+    scheduler_enabled: bool = True
+    scheduler_timezone: str = "Asia/Kolkata"
+    app_version: str = Field(
+        default="",
+        validation_alias=AliasChoices("APP_VERSION", "RENDER_GIT_COMMIT", "RAILWAY_GIT_COMMIT_SHA"),
+    )
 
-    # AI
+    # Observability
+    sentry_dsn: str = ""
+    sentry_traces_sample_rate: float = 0.1
+
+    # AI — Anthropic Claude (premium finalizer)
     anthropic_api_key: str = ""
     anthropic_model: str = "claude-sonnet-4-6"
 
-    # Meta (Ads + Social + WhatsApp app)
+    # AI — free text providers (optional; cascade uses when configured)
+    gemini_api_key: str = Field(
+        default="",
+        validation_alias=AliasChoices("GEMINI_API_KEY", "GOOGLE_AI_API_KEY"),
+    )
+    gemini_model: str = "gemini-flash-latest"
+    groq_api_key: str = ""
+    groq_model: str = "llama-3.3-70b-versatile"
+    groq_whisper_model: str = "whisper-large-v3"
+    openrouter_api_key: str = ""
+    openrouter_model: str = "meta-llama/llama-3.3-70b-instruct:free"
+    openai_api_key: str = Field(
+        default="",
+        validation_alias=AliasChoices("OPENAI_API_KEY"),
+    )
+    openai_model: str = "gpt-4o-mini"
+
+    # AI — image providers (Pollinations is keyless)
+    huggingface_api_key: str = Field(
+        default="",
+        validation_alias=AliasChoices("HUGGINGFACE_API_KEY", "HF_TOKEN"),
+    )
+    huggingface_image_model: str = "black-forest-labs/FLUX.1-dev"
+    huggingface_text_model: str = "moonshotai/Kimi-K2-Instruct-0905"
+    huggingface_inference_provider: str = Field(
+        default="wavespeed",
+        validation_alias=AliasChoices(
+            "HUGGINGFACE_INFERENCE_PROVIDER",
+            "HF_INFERENCE_PROVIDER",
+        ),
+    )
+    cloudflare_api_token: str = ""
+    cloudflare_account_id: str = ""
+    cloudflare_image_model: str = "@cf/black-forest-labs/flux-1-schnell"
+    cloudflare_video_model: str = "pruna/p-video"
+    cloudflare_ai_gateway_id: str = Field(
+        default="default",
+        validation_alias=AliasChoices("CLOUDFLARE_AI_GATEWAY_ID", "CF_AI_GATEWAY_ID"),
+    )
+
+    # Fal.ai — optional image + video (https://fal.ai/dashboard/keys → fal_sk_...)
+    fal_api_key: str = Field(default="", validation_alias=AliasChoices("FAL_API_KEY", "FAL_KEY"))
+    fal_image_model: str = "fal-ai/flux/schnell"
+    fal_video_model: str = "fal-ai/minimax/video-01-live"
+
+    # AWS Bedrock — primary free-tier AI (uses AWS_ACCESS_KEY_ID / AWS_SECRET_ACCESS_KEY)
+    bedrock_enabled: bool = True
+    bedrock_region: str = Field(
+        default="us-east-1",
+        validation_alias=AliasChoices("BEDROCK_REGION", "AWS_BEDROCK_REGION"),
+    )
+    bedrock_model_id: str = "amazon.nova-lite-v1:0"
+    bedrock_image_model_id: str = "amazon.titan-image-generator-v2:0"
+    bedrock_prefer_over_claude: bool = False
+
+    brain_confidence_threshold: float = 0.78
+    brain_enabled: bool = True
+
+    # Novaro-only personal chat — optional self-hosted local phrasing (default OFF)
+    novaro_local_compose_enabled: bool = False
+    novaro_local_compose_url: str = Field(
+        default="",
+        description="Self-hosted model endpoint e.g. http://localhost:11434/api/generate (Ollama)",
+    )
+    novaro_local_compose_model: str = "llama3.2"
+
+    # Google Custom Search (Novaro Brain web research step)
+    google_search_api_key: str = Field(
+        default="",
+        validation_alias=AliasChoices("GOOGLE_SEARCH_API_KEY", "GOOGLE_CSE_API_KEY"),
+    )
+    google_cse_id: str = Field(
+        default="",
+        validation_alias=AliasChoices("GOOGLE_CSE_ID", "GOOGLE_SEARCH_ENGINE_ID"),
+    )
+
     meta_app_id: str = ""
     meta_app_secret: str = ""
     meta_redirect_uri: str = ""
@@ -52,6 +138,8 @@ class Settings(BaseSettings):
     # Email — single provider key (Resend / SendGrid / Brevo / SES / Postmark)
     email_provider: str = "mock"
     email_from: str = "Novaro <noreply@novaro.in>"
+    product_name: str = Field(default="", validation_alias=AliasChoices("PRODUCT_NAME", "APP_NAME"))
+    support_email: str = Field(default="", validation_alias=AliasChoices("SUPPORT_EMAIL"))
     email_provider_key: str = Field(
         default="",
         validation_alias=AliasChoices(
@@ -62,6 +150,11 @@ class Settings(BaseSettings):
             "BREVO_API_KEY",
         ),
     )
+
+    # Web Push (VAPID) — generate with: python scripts/gen_vapid_keys.py
+    vapid_public_key: str = Field(default="", validation_alias=AliasChoices("VAPID_PUBLIC_KEY"))
+    vapid_private_key: str = Field(default="", validation_alias=AliasChoices("VAPID_PRIVATE_KEY"))
+    vapid_contact_email: str = Field(default="support@novaro.in", validation_alias=AliasChoices("VAPID_CONTACT_EMAIL"))
 
     # WhatsApp Cloud API
     whatsapp_token: str = Field(
@@ -99,6 +192,10 @@ class Settings(BaseSettings):
     sms_account_id: str = Field(
         default="",
         validation_alias=AliasChoices("SMS_ACCOUNT_ID", "TWILIO_ACCOUNT_SID"),
+    )
+    msg91_webhook_secret: str = Field(
+        default="",
+        validation_alias=AliasChoices("MSG91_WEBHOOK_SECRET", "MSG91_WEBHOOK_TOKEN"),
     )
 
     # Payments (client invoices)
@@ -245,6 +342,37 @@ class Settings(BaseSettings):
     def anthropic_configured(self) -> bool:
         return bool(self.anthropic_api_key)
 
+    def gemini_configured(self) -> bool:
+        return bool(self.gemini_api_key)
+
+    def groq_configured(self) -> bool:
+        return bool(self.groq_api_key)
+
+    def openrouter_configured(self) -> bool:
+        return bool(self.openrouter_api_key)
+
+    def openai_configured(self) -> bool:
+        return bool(self.openai_api_key)
+
+    def huggingface_configured(self) -> bool:
+        return bool(self.huggingface_api_key)
+
+    def cloudflare_ai_configured(self) -> bool:
+        return bool(self.cloudflare_api_token and self.cloudflare_account_id)
+
+    def fal_configured(self) -> bool:
+        return bool(self.fal_api_key)
+
+    def google_search_configured(self) -> bool:
+        return bool(self.google_search_api_key and self.google_cse_id)
+
+    def bedrock_configured(self) -> bool:
+        return (
+            self.bedrock_enabled
+            and bool(self.aws_access_key_id and self.aws_secret_access_key)
+            and bool(self.bedrock_model_id)
+        )
+
     def meta_configured(self) -> bool:
         return bool(self.meta_app_id and self.meta_app_secret)
 
@@ -296,12 +424,22 @@ class Settings(BaseSettings):
         return {
             "mongodb": "LIVE" if self.mongodb_uri else "MOCK",
             "anthropic": "LIVE" if self.anthropic_configured() else "MOCK",
+            "gemini": "LIVE" if self.gemini_configured() else "MOCK",
+            "groq": "LIVE" if self.groq_configured() else "MOCK",
+            "openrouter": "LIVE" if self.openrouter_configured() else "MOCK",
+            "openai": "LIVE" if self.openai_configured() else "MOCK",
+            "bedrock": "LIVE" if self.bedrock_configured() else "MOCK",
+            "pollinations": "LIVE",
+            "huggingface": "LIVE" if self.huggingface_configured() else "MOCK",
+            "cloudflare_ai": "LIVE" if self.cloudflare_ai_configured() else "MOCK",
             "email": "LIVE" if self.email_configured() else "MOCK",
             "whatsapp": "LIVE" if self.whatsapp_configured() else "MOCK",
             "sms": "LIVE" if self.sms_configured() else "MOCK",
             "meta": "LIVE" if self.meta_configured() else "MOCK",
             "google": "LIVE" if self.google_configured() else "MOCK",
             "google_ads": "LIVE" if self.google_ads_configured() else "MOCK",
+            "google_business": "LIVE" if self.google_configured() else "MOCK",
+            "google_login": "LIVE" if self.google_configured() else "MOCK",
             "linkedin": "LIVE" if self.linkedin_configured() else "MOCK",
             "razorpay": "LIVE" if self.razorpay_configured() else "MOCK",
             "stripe": "LIVE" if self.stripe_configured() else "MOCK",

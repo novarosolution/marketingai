@@ -114,29 +114,10 @@ async def get_overview(
     }
 
 
-async def get_timeseries(
-    db: AsyncIOMotorDatabase,
-    client_id: str,
+def _build_timeseries(
+    rows: list[dict[str, Any]],
     metric: str,
-    range_key: RangeKey,
-) -> dict[str, Any]:
-    client_oid = parse_object_id(client_id, "clientId")
-    start, end, _, _ = parse_range(range_key)
-    rows = await load_metrics(db, client_oid, start, end)
-
-    allowed = {
-        "spend",
-        "revenue",
-        "leads",
-        "conversions",
-        "clicks",
-        "impressions",
-        "reach",
-        "roas",
-    }
-    if metric not in allowed:
-        metric = "spend"
-
+) -> list[dict[str, float | str]]:
     by_date: dict[str, dict[str, float | int]] = {}
     for row in rows:
         day = row["date"]
@@ -165,8 +146,45 @@ async def get_timeseries(
             vals["revenue"] / vals["spend"] if vals["spend"] else 0
         )
         series.append({"date": day, "value": round(float(value), 2)})
+    return series
 
-    return {"clientId": client_id, "metric": metric, "range": range_key, "series": series}
+
+async def get_timeseries(
+    db: AsyncIOMotorDatabase,
+    client_id: str,
+    metric: str,
+    range_key: RangeKey,
+    *,
+    include_prior: bool = False,
+) -> dict[str, Any]:
+    client_oid = parse_object_id(client_id, "clientId")
+    start, end, prev_start, prev_end = parse_range(range_key)
+    rows = await load_metrics(db, client_oid, start, end)
+
+    allowed = {
+        "spend",
+        "revenue",
+        "leads",
+        "conversions",
+        "clicks",
+        "impressions",
+        "reach",
+        "roas",
+    }
+    if metric not in allowed:
+        metric = "spend"
+
+    series = _build_timeseries(rows, metric)
+    result: dict[str, Any] = {
+        "clientId": client_id,
+        "metric": metric,
+        "range": range_key,
+        "series": series,
+    }
+    if include_prior:
+        prior_rows = await load_metrics(db, client_oid, prev_start, prev_end)
+        result["priorSeries"] = _build_timeseries(prior_rows, metric)
+    return result
 
 
 async def get_channels(

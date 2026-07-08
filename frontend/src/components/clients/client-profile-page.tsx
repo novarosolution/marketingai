@@ -20,6 +20,10 @@ import { Btn } from "@/components/ui/btn";
 import { EmptyState } from "@/components/ui/empty-state";
 import { PanelSkeleton } from "@/components/ui/skeleton";
 import { TextAreaField, TextField } from "@/components/ui/form-field";
+import { InlineEditField } from "@/components/ui/inline-edit-field";
+import { FormSaveStatus } from "@/components/ui/form-layout";
+import type { DraftStatus } from "@/hooks/use-form-draft";
+import { urlOptional } from "@/lib/validation";
 import { RunPageShell } from "@/components/run/run-page-shell";
 import Link from "next/link";
 import { cn } from "@/lib/cn";
@@ -131,6 +135,8 @@ export function ClientProfilePage() {
   const [brandNotes, setBrandNotes] = useState("");
   const [uploadFolder, setUploadFolder] = useState("brand");
   const [uploadTags, setUploadTags] = useState("");
+  const [draftStatus, setDraftStatus] = useState<DraftStatus>("idle");
+  const [profileDirty, setProfileDirty] = useState(false);
 
   const { data: client, isLoading, isError, refetch } = useQuery({
     queryKey: ["client-profile", clientId],
@@ -176,8 +182,37 @@ export function ClientProfilePage() {
     if (client) {
       setProfile({ ...EMPTY_PROFILE, ...(client.brandProfile ?? {}) });
       setBrandNotes(client.brandNotes ?? "");
+      setProfileDirty(false);
+      try {
+        const raw = localStorage.getItem(`novaro_draft_profile_${client._id}`);
+        if (raw) {
+          const draft = JSON.parse(raw) as { profile?: BrandProfile; brandNotes?: string };
+          if (draft.profile) setProfile((p) => ({ ...p, ...draft.profile }));
+          if (draft.brandNotes != null) setBrandNotes(draft.brandNotes);
+        }
+      } catch {
+        /* ignore */
+      }
     }
   }, [client]);
+
+  useEffect(() => {
+    if (!clientId || !canManage || !profileDirty) return;
+    setDraftStatus("saving");
+    const timer = setTimeout(() => {
+      try {
+        localStorage.setItem(
+          `novaro_draft_profile_${clientId}`,
+          JSON.stringify({ profile, brandNotes })
+        );
+        setDraftStatus("saved");
+        setTimeout(() => setDraftStatus("idle"), 2200);
+      } catch {
+        setDraftStatus("idle");
+      }
+    }, 700);
+    return () => clearTimeout(timer);
+  }, [profile, brandNotes, clientId, canManage, profileDirty]);
 
   useEffect(() => {
     if (brandKit) setKit(brandKit);
@@ -193,6 +228,12 @@ export function ClientProfilePage() {
     },
     onSuccess: () => {
       toast("Knowledge base saved", "success");
+      try {
+        localStorage.removeItem(`novaro_draft_profile_${clientId}`);
+      } catch {
+        /* ignore */
+      }
+      setProfileDirty(false);
       queryClient.invalidateQueries({ queryKey: ["client-profile", clientId] });
       queryClient.invalidateQueries({ queryKey: ["clients"] });
     },
@@ -246,6 +287,7 @@ export function ClientProfilePage() {
 
   const updateProfile = useCallback((patch: Partial<BrandProfile>) => {
     setProfile((p) => ({ ...p, ...patch }));
+    setProfileDirty(true);
   }, []);
 
   const onFilePick = useCallback(
@@ -294,7 +336,8 @@ export function ClientProfilePage() {
       subtitle={`Profile completeness: ${Math.round((completionHints / 5) * 100)}% · feeds every AI feature`}
       action={
         canManage ? (
-          <div className="flex gap-2">
+          <div className="flex flex-wrap items-center gap-3">
+            <FormSaveStatus status={draftStatus} />
             <Link href={`/clients/setup/${clientId}`}>
               <Btn variant="ghost">Setup wizard</Btn>
             </Link>
@@ -332,7 +375,7 @@ export function ClientProfilePage() {
       )}
 
       {tab === "Basics" && (
-        <Panel title="Basics & contact">
+        <Panel title="Basics & contact" subtitle="Click any field to edit in place">
           <div className="grid gap-4 sm:grid-cols-2">
             <TextField
               label="Legal name"
@@ -341,27 +384,31 @@ export function ClientProfilePage() {
               disabled={!canManage}
               onChange={(e) => updateProfile({ legalName: e.target.value })}
             />
-            <TextField
+            <InlineEditField
               label="Brand name"
-              name="brandName"
               value={profile.brandName ?? client.name}
+              onSave={(v) => updateProfile({ brandName: v })}
+              placeholder="How the brand appears in AI copy"
               disabled={!canManage}
-              onChange={(e) => updateProfile({ brandName: e.target.value })}
+              testId="inline-brand-name"
             />
-            <TextField
+            <InlineEditField
               label="City"
-              name="city"
               value={profile.city ?? ""}
+              onSave={(v) => updateProfile({ city: v })}
+              placeholder="Ahmedabad"
               disabled={!canManage}
-              onChange={(e) => updateProfile({ city: e.target.value })}
             />
-            <TextField
+            <InlineEditField
               label="Website"
-              name="website"
-              type="url"
               value={profile.website ?? ""}
+              onSave={(v) => updateProfile({ website: v })}
+              validate={urlOptional}
+              type="url"
+              placeholder="https://example.com"
+              autoComplete="url"
+              inputMode="url"
               disabled={!canManage}
-              onChange={(e) => updateProfile({ website: e.target.value })}
             />
             <TextField
               label="Industry"
@@ -398,13 +445,14 @@ export function ClientProfilePage() {
       {tab === "About" && (
         <Panel title="About the brand">
           <div className="space-y-4">
-            <TextField
+            <InlineEditField
               label="One-line pitch"
-              name="oneLiner"
               value={profile.oneLiner ?? ""}
-              disabled={!canManage}
-              onChange={(e) => updateProfile({ oneLiner: e.target.value })}
+              onSave={(v) => updateProfile({ oneLiner: v })}
+              placeholder="What you do in one sentence"
               hint="Used in AI strategist opening context"
+              disabled={!canManage}
+              testId="inline-one-liner"
             />
             <TextAreaField
               label="Full description"
@@ -457,7 +505,10 @@ export function ClientProfilePage() {
               rows={3}
               value={brandNotes}
               disabled={!canManage}
-              onChange={(e) => setBrandNotes(e.target.value)}
+              onChange={(e) => {
+                setBrandNotes(e.target.value);
+                setProfileDirty(true);
+              }}
               hint="Agency-only notes — not shown in client portal"
             />
           </div>

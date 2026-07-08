@@ -20,7 +20,7 @@ class CampaignBase(MongoModel):
     client_id: ObjectIdStr = Field(alias="clientId")
     name: str
     channel: str
-    objective: str
+    objective: str = ""
     status: CampaignStatus = "draft"
     budget: float = 0.0
     spend: float = 0.0

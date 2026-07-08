@@ -49,6 +49,15 @@ async def create_pipeline(
     doc = model_to_doc(payload)
     if not doc.get("stages"):
         doc["stages"] = DEFAULT_STAGES
+    if not doc.get("stageAutomations"):
+        doc["stageAutomations"] = [
+            {
+                "stage": doc["stages"][1] if len(doc["stages"]) > 1 else doc["stages"][0],
+                "action": "create_task",
+                "config": {"title": "Follow up on proposal", "dueDays": 3},
+            }
+        ]
+    doc.setdefault("rottingDays", 14)
     doc["createdAt"] = utc_now()
     result = await db.pipelines.insert_one(doc)
     pid = str(result.inserted_id)

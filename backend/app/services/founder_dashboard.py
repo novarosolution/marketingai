@@ -8,6 +8,7 @@ from app.services.agency_overview import _client_mrr, _health_score
 from app.services.analytics import get_overview
 from app.services.client_access import sub_account_ids_for_team
 from app.services.client_health_signals import last_activity_at
+from app.services.predictions.engine import compute_churn_signals
 from app.services.team_feed import get_founder_team_feed
 
 
@@ -68,6 +69,7 @@ async def get_founder_dashboard(
 
         last_activity = await last_activity_at(db, cid)
         sub_id = str(client.get("subAccountId", ""))
+        churn = await compute_churn_signals(db, cid, range_key=range_key)
 
         rows.append(
             {
@@ -86,6 +88,8 @@ async def get_founder_dashboard(
                 "overdueInvoices": overdue_invoices,
                 "pendingApprovals": pending_approvals,
                 "lastActivityAt": last_activity,
+                "churnRiskPct": churn["churnRiskPct"],
+                "churnReasons": churn["reasons"][:3],
             }
         )
 

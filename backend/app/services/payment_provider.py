@@ -165,19 +165,29 @@ async def _create_stripe_link(
 
 
 def verify_razorpay_signature(body: bytes, signature: str) -> bool:
+    if not settings.razorpay_configured():
+        logger.warning("Razorpay not configured — ignoring payment webhook")
+        return False
     secret = settings.razorpay_webhook_secret
     if not secret:
-        logger.warning("RAZORPAY_WEBHOOK_SECRET not set — skipping verification")
-        return True
+        logger.error("RAZORPAY_WEBHOOK_SECRET required when Razorpay is configured")
+        return False
+    if not signature:
+        return False
     expected = hmac.new(secret.encode(), body, hashlib.sha256).hexdigest()
     return hmac.compare_digest(expected, signature)
 
 
 def verify_stripe_signature(body: bytes, signature_header: str) -> bool:
+    if not settings.stripe_configured():
+        logger.warning("Stripe not configured — ignoring payment webhook")
+        return False
     secret = settings.stripe_webhook_secret
     if not secret:
-        logger.warning("STRIPE_WEBHOOK_SECRET not set — skipping verification")
-        return True
+        logger.error("STRIPE_WEBHOOK_SECRET required when Stripe is configured")
+        return False
+    if not signature_header:
+        return False
     parts = dict(p.split("=", 1) for p in signature_header.split(",") if "=" in p)
     timestamp = parts.get("t", "")
     sig = parts.get("v1", "")

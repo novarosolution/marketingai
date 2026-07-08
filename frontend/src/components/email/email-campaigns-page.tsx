@@ -16,9 +16,11 @@ import type {
   EmailCampaign,
   EmailTemplate,
   EmailWriteResponse,
+  GuardrailReport,
   Paginated,
   SegmentPreview,
   SubjectLinesResponse,
+  SendTimePrediction,
 } from "@/lib/types";
 import { EngagePageShell } from "@/components/engage/engage-page-shell";
 import { Panel } from "@/components/ui/panel";
@@ -26,9 +28,10 @@ import { AiResultMeta } from "@/components/ai/ai-result-meta";
 import { Btn } from "@/components/ui/btn";
 import { Badge } from "@/components/ui/badge";
 import { KpiCard } from "@/components/ui/kpi-card";
-import { EmptyState } from "@/components/ui/empty-state";
+import { ModuleEmptyState } from "@/components/onboarding/module-empty-state";
 import { PanelSkeleton } from "@/components/ui/skeleton";
 import { QueryError } from "@/components/ui/query-error";
+import { PredictionCard } from "@/components/predictions/prediction-card";
 import { ListToolbar } from "@/components/ui/list-toolbar";
 import { Table } from "@/components/ui/table";
 import { useConfirm, Modal } from "@/components/ui/modal";
@@ -50,6 +53,25 @@ function newBlock(type: EmailBlockType): EmailBlock {
     divider: {},
   };
   return { id: `e_${Date.now().toString(36)}`, type, props: defaults[type] };
+}
+
+function blocksPlainText(blocks: EmailBlock[]): string {
+  return blocks
+    .map((b) => {
+      const p = b.props;
+      switch (b.type) {
+        case "header":
+          return p.text;
+        case "text":
+          return p.content;
+        case "button":
+          return `${p.label}: ${p.url}`;
+        default:
+          return "";
+      }
+    })
+    .filter(Boolean)
+    .join("\n\n");
 }
 
 function compilePreview(blocks: EmailBlock[]): string {
@@ -140,6 +162,7 @@ export function EmailCampaignsPage() {
   const [writeGoal, setWriteGoal] = useState("");
   const [subjectVariants, setSubjectVariants] = useState<string[]>([]);
   const [aiContextUsed, setAiContextUsed] = useState<ContextUsedSummary | null>(null);
+  const [emailGuardrails, setEmailGuardrails] = useState<GuardrailReport | null>(null);
   const [search, setSearch] = useState("");
   const [statusFilter, setStatusFilter] = useState("");
   const [sendApprovalOpen, setSendApprovalOpen] = useState(false);
@@ -159,6 +182,17 @@ export function EmailCampaignsPage() {
         params: { clientId, pageSize: 50 },
       });
       return data.items;
+    },
+    enabled: !!clientId,
+  });
+
+  const { data: sendTimePred, isLoading: sendTimeLoading } = useQuery({
+    queryKey: ["predictions", "send-time", clientId, "email"],
+    queryFn: async () => {
+      const { data } = await api.get<SendTimePrediction>("/predictions/send-time", {
+        params: { clientId, channel: "email", includeNarrative: true },
+      });
+      return data;
     },
     enabled: !!clientId,
   });
@@ -298,7 +332,13 @@ export function EmailCampaignsPage() {
       if (data.subject) setSubject(data.subject);
       if (data.blocks?.length) setBlocks(data.blocks as EmailBlock[]);
       setAiContextUsed(data.contextUsed ?? null);
-      toast("Email written", "success");
+      setEmailGuardrails(data.guardrails ?? null);
+      toast(
+        data.guardrails && !data.guardrails.passed
+          ? "Email written — guardrail review required"
+          : "Email written",
+        data.guardrails && !data.guardrails.passed ? "info" : "success"
+      );
     },
     onError: (e) => toast(getErrorMessage(e)),
   });
@@ -444,10 +484,9 @@ export function EmailCampaignsPage() {
         ) : isError ? (
           <QueryError onRetry={() => refetch()} />
         ) : !campaigns?.length ? (
-          <EmptyState
-            title="No campaigns"
-            description="Create your first email campaign."
-            action={canWrite ? <Btn onClick={() => createMutation.mutate()}>Create</Btn> : undefined}
+          <ModuleEmptyState
+            preset="email-empty"
+            action={canWrite ? <Btn variant="primary" onClick={() => createMutation.mutate()}>Create campaign</Btn> : undefined}
           />
         ) : (
           <>
@@ -546,6 +585,14 @@ export function EmailCampaignsPage() {
                           <button type="button" className="text-left text-xs text-accent-cyan hover:underline" onClick={() => setSubject(v)}>{v}</button>
                         </li>
                       ))}
+                      <AiResultMeta
+                        feedback={{
+                          content: subjectVariants.join("\n"),
+                          feature: "email",
+                          prompt: `Subject lines for: ${name}`,
+                          clientId,
+                        }}
+                      />
                     </ul>
                   )}
                   <div className="mb-3 rounded-card border border-accent-royal/25 bg-accent-royal/5 p-3">
@@ -553,7 +600,29 @@ export function EmailCampaignsPage() {
                     <Btn variant="ghost" className="text-xs" data-testid="write-email-btn" onClick={() => writeMutation.mutate()} disabled={writeMutation.isPending}>
                       {writeMutation.isPending ? "Writing…" : "✨ Write this email"}
                     </Btn>
-                    <AiResultMeta contextUsed={aiContextUsed} modelProvider="AI" />
+                    <AiResultMeta
+                      contextUsed={aiContextUsed}
+                      modelProvider="AI"
+                      guardrails={emailGuardrails}
+                      guardrailText={`${subject}\n${blocksPlainText(blocks)}`}
+                      guardrailFeature="email"
+                      guardrailClientId={clientId}
+                      onGuardrailFixed={(text) => {
+                        setEmailGuardrails(null);
+                        toast("Applied fixed draft — review blocks before send", "info");
+                        void text;
+                      }}
+                      feedback={
+                        blocks.length
+                          ? {
+                              content: blocksPlainText(blocks),
+                              feature: "email",
+                              prompt: writeGoal || `Email for ${name}`,
+                              clientId,
+                            }
+                          : null
+                      }
+                    />
                   </div>
                   <div className="mb-2 flex flex-wrap gap-1">
                     {BLOCK_TYPES.map((t) => (
@@ -576,7 +645,7 @@ export function EmailCampaignsPage() {
                 <div>
                   <p className="mb-2 text-xs font-semibold uppercase text-text-muted">Preview</p>
                   <div
-                    className="overflow-hidden rounded-card-lg border border-border-hairline bg-white text-navy-deep"
+                    className="email-client-preview overflow-hidden rounded-card-lg border border-border-hairline"
                     dangerouslySetInnerHTML={{ __html: previewHtml }}
                   />
                 </div>
@@ -612,7 +681,32 @@ export function EmailCampaignsPage() {
             )}
 
             {tab === "Schedule" && (
-              <div className="max-w-md space-y-4">
+              <div className="max-w-lg space-y-4">
+                {(sendTimeLoading || sendTimePred) && (
+                  <div data-testid="email-send-time-prediction">
+                    <p className="text-[10px] font-semibold uppercase tracking-wider text-text-muted mb-2">
+                      Best time to send (estimate)
+                    </p>
+                    {sendTimeLoading ? (
+                      <PanelSkeleton rows={3} />
+                    ) : sendTimePred ? (
+                      <>
+                        <PredictionCard
+                          prediction={sendTimePred}
+                          clientId={clientId!}
+                          channel="email"
+                        />
+                        {sendTimePred.windows[0] && (
+                          <p className="mt-2 text-xs text-text-secondary">
+                            Suggested window: {sendTimePred.windows[0].dayOfWeek}{" "}
+                            {sendTimePred.windows[0].hourStart}:00–
+                            {sendTimePred.windows[0].hourEnd}:00 {sendTimePred.timezone}
+                          </p>
+                        )}
+                      </>
+                    ) : null}
+                  </div>
+                )}
                 <label className="block text-sm text-text-secondary">
                   Schedule send (optional)
                   <input

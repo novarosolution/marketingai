@@ -77,7 +77,7 @@ async def create_approval(
             ntype="approval",
             title=f"Approval needed: {payload.resource_label or payload.resource_type}",
             body=payload.note or "Please review and approve or reject.",
-            link=f"{settings.frontend_origin.rstrip('/')}/tasks",
+            link=f"{settings.frontend_origin.rstrip('/')}/approvals",
             client_id=payload.client_id,
         )
 

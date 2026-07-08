@@ -10,6 +10,7 @@ from app.dependencies.auth import get_current_user, require_role
 from app.models.brand_kit import BrandKitRead, BrandKitUpdate
 from app.models.common import utc_now
 from app.services.audit import log_audit
+from app.services.client_access import assert_client_in_team
 from app.utils.crud import model_to_doc, parse_object_id, serialize_doc
 
 router = APIRouter(prefix="/brand-kits", tags=["brand-kits"])
@@ -32,9 +33,10 @@ DEFAULT_KIT = {
 @router.get("", response_model=BrandKitRead)
 async def get_brand_kit(
     client_id: str = Query(..., alias="clientId"),
+    user: dict = Depends(get_current_user),
     db: AsyncIOMotorDatabase = Depends(get_db),
-    _user: dict = Depends(get_current_user),
 ) -> BrandKitRead:
+    await assert_client_in_team(db, user, client_id)
     doc = await db.brand_kits.find_one({"clientId": parse_object_id(client_id, "clientId")})
     if not doc:
         client_oid = parse_object_id(client_id, "clientId")
@@ -52,6 +54,7 @@ async def upsert_brand_kit(
     user: dict = Depends(require_role("member")),
     db: AsyncIOMotorDatabase = Depends(get_db),
 ) -> BrandKitRead:
+    await assert_client_in_team(db, user, client_id)
     client_oid = parse_object_id(client_id, "clientId")
     updates = model_to_doc(payload, exclude_unset=True)
     updates["updatedAt"] = utc_now()
@@ -61,7 +64,7 @@ async def upsert_brand_kit(
         upsert=True,
     )
     await log_audit(
-        db, user=user, action="upsert", resource="brand_kits", client_id=client_id
+        db, user=user, action="update", resource="brand_kits", client_id=client_id
     )
     doc = await db.brand_kits.find_one({"clientId": client_oid})
     return BrandKitRead.model_validate(serialize_doc(doc))

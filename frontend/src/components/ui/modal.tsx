@@ -101,7 +101,7 @@ function ConfirmDialog({
       {open && (
         <>
           <motion.div
-            className="fixed inset-0 z-confirm-backdrop bg-navy-deep/80 backdrop-blur-sm"
+            className="fixed inset-0 z-confirm-backdrop bg-[var(--modal-backdrop)] backdrop-blur-sm"
             initial={{ opacity: 0 }}
             animate={{ opacity: 1 }}
             exit={{ opacity: 0 }}
@@ -124,7 +124,7 @@ function ConfirmDialog({
             >
               <h2
                 id={titleId}
-                className="font-heading text-lg font-semibold text-text-primary"
+                className="type-h3 text-text-primary"
               >
                 {options.title}
               </h2>
@@ -185,7 +185,7 @@ export function Modal({
       {open && (
         <>
           <motion.div
-            className="fixed inset-0 z-modal-backdrop bg-navy-deep/80 backdrop-blur-sm"
+            className="fixed inset-0 z-modal-backdrop bg-[var(--modal-backdrop)] backdrop-blur-sm"
             initial={{ opacity: 0 }}
             animate={{ opacity: 1 }}
             exit={{ opacity: 0 }}
@@ -207,14 +207,14 @@ export function Modal({
               <div className="mb-4 flex items-center justify-between gap-2">
                 <h2
                   id={titleId}
-                  className="font-heading text-lg font-semibold text-text-primary"
+                  className="type-h3 text-text-primary"
                 >
                   {title}
                 </h2>
                 <button
                   type="button"
                   onClick={onClose}
-                  className="interactive-subtle rounded-card p-1.5 text-text-muted hover:bg-navy-raised/60"
+                  className="interactive-subtle flex h-8 w-8 items-center justify-center rounded-card text-text-muted hover:bg-navy-raised/60 hover:text-text-primary"
                   aria-label="Close modal"
                 >
                   ✕

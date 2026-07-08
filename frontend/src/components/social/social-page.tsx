@@ -1,5 +1,6 @@
 "use client";
 
+import Link from "next/link";
 import { useCallback, useMemo, useState } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { api } from "@/lib/api";
@@ -16,6 +17,7 @@ import type {
   SocialPost,
   SocialReplyCommentResponse,
   SocialWeekPostsResponse,
+  SendTimePrediction,
   StudioGenerateResponse,
   StudioImageGenerateResponse,
 } from "@/lib/types";
@@ -24,11 +26,13 @@ import { Panel } from "@/components/ui/panel";
 import { AiResultMeta } from "@/components/ai/ai-result-meta";
 import { Btn } from "@/components/ui/btn";
 import { Badge } from "@/components/ui/badge";
+import { ModuleEmptyState } from "@/components/onboarding/module-empty-state";
 import { EmptyState } from "@/components/ui/empty-state";
 import { PanelSkeleton } from "@/components/ui/skeleton";
 import { QueryError } from "@/components/ui/query-error";
 import { useConfirm } from "@/components/ui/modal";
 import { cn } from "@/lib/cn";
+import { PredictionCard } from "@/components/predictions/prediction-card";
 
 const TABS = ["Calendar", "Compose", "Inbox", "Accounts"] as const;
 const PLAT_LABEL: Record<string, string> = {
@@ -89,6 +93,7 @@ export function SocialPage() {
   const [captionTopic, setCaptionTopic] = useState("");
   const [selectedAccounts, setSelectedAccounts] = useState<string[]>([]);
   const [scheduleAt, setScheduleAt] = useState("");
+  const [lastWeekPreview, setLastWeekPreview] = useState("");
   const [aiTheme, setAiTheme] = useState("");
   const [selectedInbox, setSelectedInbox] = useState<SocialInteraction | null>(null);
   const [replyDraft, setReplyDraft] = useState("");
@@ -120,6 +125,17 @@ export function SocialPage() {
     queryFn: async () => {
       const { data } = await api.get<SocialPost[]>("/social/posts/calendar", {
         params: { clientId, from: range.from, to: range.to },
+      });
+      return data;
+    },
+    enabled: !!clientId && tab === "Calendar",
+  });
+
+  const { data: socialSendTime, isLoading: socialSendLoading } = useQuery({
+    queryKey: ["predictions", "send-time", clientId, "social"],
+    queryFn: async () => {
+      const { data } = await api.get<SendTimePrediction>("/predictions/send-time", {
+        params: { clientId, channel: "social", includeNarrative: true },
       });
       return data;
     },
@@ -228,6 +244,9 @@ export function SocialPage() {
     onSuccess: (data) => {
       toast(`Generated ${data.savedCount} draft posts`, "success");
       setAiContextUsed(data.contextUsed ?? null);
+      setLastWeekPreview(
+        data.posts?.map((p) => `${p.day} · ${p.platform}: ${p.content}`).join("\n") || ""
+      );
       queryClient.invalidateQueries({ queryKey: ["social-calendar", clientId] });
     },
     onError: (e) => toast(getErrorMessage(e), "error"),
@@ -387,7 +406,16 @@ export function SocialPage() {
   }, [selectedAccounts, accounts]);
 
   if (!clientId) {
-    return <EmptyState title="Select a client" description="Choose a client for social publishing." />;
+    return (
+      <ModuleEmptyState
+        preset="social-no-client"
+        action={
+          <Link href="/clients">
+            <Btn variant="primary">Add a client</Btn>
+          </Link>
+        }
+      />
+    );
   }
 
   const tabButtons = (
@@ -430,6 +458,24 @@ export function SocialPage() {
     >
       {tab === "Calendar" && (
         <div className="space-y-4">
+          {(socialSendLoading || socialSendTime) && (
+            <Panel
+              title="Best time to post (estimate)"
+              subtitle="Based on published post engagement"
+              data-testid="social-send-time-prediction"
+            >
+              {socialSendLoading ? (
+                <PanelSkeleton rows={3} />
+              ) : socialSendTime ? (
+                <PredictionCard
+                  prediction={socialSendTime}
+                  clientId={clientId!}
+                  channel="social"
+                  compact
+                />
+              ) : null}
+            </Panel>
+          )}
           <div className="flex flex-wrap items-center gap-3">
             <Btn variant="ghost" onClick={() => setCursor(addDays(cursor, view === "week" ? -7 : -30))}>
               ←
@@ -458,7 +504,31 @@ export function SocialPage() {
               {aiWeek.isPending ? "Generating…" : "Generate a week of posts"}
             </Btn>
           </div>
-          <AiResultMeta trace={aiTrace} contextUsed={aiContextUsed} className="mb-4" />
+          {lastWeekPreview && (
+            <AiResultMeta
+              contextUsed={aiContextUsed}
+              answerMarkdown={lastWeekPreview}
+              answerActions={{
+                content: lastWeekPreview,
+                clientId,
+                onContentChange: setLastWeekPreview,
+              }}
+              feedback={{ content: lastWeekPreview, feature: "social", prompt: aiTheme, clientId }}
+              className="mb-4"
+            />
+          )}
+          <AiResultMeta
+            trace={aiTrace}
+            contextUsed={aiContextUsed}
+            className="mb-4"
+            answerMarkdown={content}
+            answerActions={{
+              content,
+              clientId,
+              onContentChange: setContent,
+            }}
+            feedback={{ content, feature: "caption", prompt: captionTopic || content.slice(0, 120), clientId }}
+          />
 
           {calLoading ? (
             <PanelSkeleton rows={4} />
@@ -627,7 +697,7 @@ export function SocialPage() {
             ) : inboxError ? (
               <QueryError onRetry={() => refetchInbox()} />
             ) : !inbox?.length ? (
-              <EmptyState title="Inbox empty" description="Sync to pull comments from connected accounts." />
+              <ModuleEmptyState preset="social-inbox-empty" />
             ) : (
               <ul>
                 {inbox.map((item) => (
@@ -689,7 +759,11 @@ export function SocialPage() {
                     Send
                   </Btn>
                 </div>
-                <AiResultMeta trace={aiTrace} contextUsed={aiContextUsed} />
+                <AiResultMeta
+                  trace={aiTrace}
+                  contextUsed={aiContextUsed}
+                  feedback={{ content: replyDraft, feature: "social_reply", prompt: selectedInbox?.body, clientId }}
+                />
               </>
             )}
           </Panel>
@@ -714,7 +788,14 @@ export function SocialPage() {
           ) : accountsError ? (
             <QueryError onRetry={() => refetchAccounts()} />
           ) : !accounts?.length ? (
-            <EmptyState title="No accounts" description="Connect Instagram, Facebook, or LinkedIn." />
+            <ModuleEmptyState
+              preset="social-no-accounts"
+              action={
+                <Link href="/settings">
+                  <Btn variant="primary">Connect accounts</Btn>
+                </Link>
+              }
+            />
           ) : (
             <ul className="space-y-2">
               {accounts.map((a) => (

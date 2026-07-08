@@ -184,6 +184,48 @@ async def execute_proposal(
             )
             result["resourceId"] = str(insert.inserted_id)
 
+        elif kind == "save_task_draft":
+            insert = await db.tasks.insert_one(
+                {
+                    "clientId": client_oid,
+                    "title": payload.get("title", "AI task"),
+                    "description": payload.get("description", ""),
+                    "due": payload.get("dueDate"),
+                    "status": "todo",
+                    "priority": "medium",
+                    "createdBy": str(doc.get("createdBy", "")),
+                    "source": "ai_proposal",
+                    "createdAt": now,
+                }
+            )
+            result["resourceId"] = str(insert.inserted_id)
+
+        elif kind == "save_invoice_draft":
+            amount = float(payload.get("amountInr") or 0)
+            insert = await db.invoices.insert_one(
+                {
+                    "clientId": client_oid,
+                    "contactName": payload.get("contactName", ""),
+                    "description": payload.get("description", ""),
+                    "items": [
+                        {
+                            "description": payload.get("description", "Service"),
+                            "qty": 1,
+                            "rate": amount,
+                        }
+                    ],
+                    "subtotal": amount,
+                    "tax": 0,
+                    "amount": amount,
+                    "taxRate": 0,
+                    "status": "draft",
+                    "invoiceNumber": f"DRAFT-{int(now.timestamp())}",
+                    "createdAt": now,
+                    "updatedAt": now,
+                }
+            )
+            result["resourceId"] = str(insert.inserted_id)
+
         elif kind in SEND_KINDS:
             raise HTTPException(
                 status_code=status.HTTP_501_NOT_IMPLEMENTED,

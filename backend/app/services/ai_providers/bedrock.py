@@ -14,6 +14,20 @@ from app.services.ai_service import AIServiceError
 
 logger = logging.getLogger(__name__)
 
+# Set when IAM/model access blocks InvokeModel — skip Bedrock for rest of process.
+_bedrock_access_denied = False
+
+
+def mark_bedrock_access_denied() -> None:
+    global _bedrock_access_denied
+    if not _bedrock_access_denied:
+        _bedrock_access_denied = True
+        logger.warning("Bedrock disabled for this process after access denied")
+
+
+def bedrock_invoke_available() -> bool:
+    return settings.bedrock_configured() and not _bedrock_access_denied
+
 
 def _bedrock_client():
     import boto3
@@ -47,7 +61,7 @@ class BedrockProvider(TextProvider):
     tier = "free"
 
     def is_available(self) -> bool:
-        return settings.bedrock_configured()
+        return bedrock_invoke_available()
 
     async def generate_text(
         self,
@@ -108,6 +122,14 @@ class BedrockProvider(TextProvider):
         try:
             parts = await asyncio.to_thread(_run_stream)
         except Exception as exc:
+            err = str(exc)
+            if "AccessDeniedException" in err or "not authorized" in err.lower():
+                mark_bedrock_access_denied()
+                raise AIServiceError(
+                    "Bedrock access denied — enable model access in AWS Bedrock console "
+                    "and add bedrock:InvokeModel to your IAM user",
+                    status_code=403,
+                ) from exc
             logger.warning("Bedrock stream failed: %s", exc)
             raise AIServiceError(f"Bedrock error: {exc}", status_code=502) from exc
         for part in parts:
@@ -137,6 +159,13 @@ class BedrockProvider(TextProvider):
             err = str(exc)
             if "ThrottlingException" in err or "429" in err:
                 raise AIServiceError("Bedrock rate limited", status_code=429) from exc
+            if "AccessDeniedException" in err or "not authorized" in err.lower():
+                mark_bedrock_access_denied()
+                raise AIServiceError(
+                    "Bedrock access denied — enable model access in AWS Bedrock console "
+                    "and add bedrock:InvokeModel to your IAM user",
+                    status_code=403,
+                ) from exc
             logger.warning("Bedrock converse failed: %s", exc)
             raise AIServiceError(f"Bedrock error: {exc}", status_code=502) from exc
 

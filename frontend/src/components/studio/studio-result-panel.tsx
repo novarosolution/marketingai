@@ -6,8 +6,10 @@ import { api } from "@/lib/api";
 import { useToast, getErrorMessage } from "@/contexts/toast-context";
 import { Btn } from "@/components/ui/btn";
 import { Panel } from "@/components/ui/panel";
+import { AiAnswerBody } from "@/components/ai/ai-answer-body";
 import { ContextUsedExpander } from "@/components/ai/context-used-expander";
 import { AiModelBadge, AiTraceExpander } from "@/components/ai/ai-model-badge";
+import { AiFeedbackBar } from "@/components/ai/ai-feedback-bar";
 import type { ContextUsedSummary, StudioQuickEditResponse, AITrace } from "@/lib/types";
 import { QUICK_EDIT_ACTIONS } from "./studio-config";
 import { downloadText, downloadTextExport } from "./studio-export-utils";
@@ -21,6 +23,8 @@ type Props = {
   model?: string;
   aiTrace?: AITrace | null;
   contextUsed?: ContextUsedSummary | null;
+  feature?: string;
+  prompt?: string;
   onOutputChange: (text: string) => void;
   onRegenerate?: () => void;
   regenerating?: boolean;
@@ -35,6 +39,8 @@ export function StudioResultPanel({
   model,
   aiTrace,
   contextUsed,
+  feature = "studio",
+  prompt,
   onOutputChange,
   onRegenerate,
   regenerating,
@@ -74,10 +80,45 @@ export function StudioResultPanel({
         <h3 className="font-heading text-sm font-semibold">Result</h3>
       </div>
       <AiModelBadge trace={aiTrace} modelProvider={modelProvider} model={model} />
+      <AiFeedbackBar
+        content={output}
+        trace={aiTrace}
+        feature={feature}
+        prompt={prompt}
+        clientId={clientId}
+        onEdited={onOutputChange}
+        onUse={onOutputChange}
+      />
 
-      <div className="rounded-card border border-border-hairline bg-navy-deep/50 p-3">
-        <p className="whitespace-pre-wrap text-sm">{output}</p>
-      </div>
+      <AiAnswerBody
+        content={output}
+        clientId={clientId}
+        onContentChange={onOutputChange}
+        onRegenerate={onRegenerate}
+        extraActions={
+          <>
+            <Btn variant="ghost" className="text-xs min-h-0 h-auto py-1" onClick={() => downloadText(output, "studio.txt")}>
+              .txt
+            </Btn>
+            <Btn variant="ghost" className="text-xs min-h-0 h-auto py-1" onClick={() => downloadTextExport(output, "md")}>
+              .md
+            </Btn>
+            {onSendTo && (
+              <>
+                <Btn variant="ghost" className="text-xs min-h-0 h-auto py-1" onClick={() => onSendTo("email")}>
+                  → Email draft
+                </Btn>
+                <Btn variant="ghost" className="text-xs min-h-0 h-auto py-1" onClick={() => onSendTo("social")}>
+                  → Social draft
+                </Btn>
+                <Btn variant="ghost" className="text-xs min-h-0 h-auto py-1" onClick={() => onSendTo("calendar")}>
+                  → Content calendar
+                </Btn>
+              </>
+            )}
+          </>
+        }
+      />
 
       {variants.length > 0 && (
         <div className="space-y-2">
@@ -96,39 +137,10 @@ export function StudioResultPanel({
       )}
 
       <div className="flex flex-wrap gap-1.5 border-t border-border-hairline pt-3">
-        <Btn
-          variant="ghost"
-          className="text-xs"
-          onClick={() => {
-            navigator.clipboard.writeText(output);
-            toast("Copied", "success");
-          }}
-        >
-          Copy
-        </Btn>
         {onRegenerate && (
           <Btn variant="ghost" className="text-xs" onClick={onRegenerate} disabled={regenerating}>
-            {regenerating ? "…" : "Regenerate"}
+            {regenerating ? "…" : "Regenerate (full)"}
           </Btn>
-        )}
-        <Btn variant="ghost" className="text-xs" onClick={() => downloadText(output, "studio.txt")}>
-          .txt
-        </Btn>
-        <Btn variant="ghost" className="text-xs" onClick={() => downloadTextExport(output, "md")}>
-          .md
-        </Btn>
-        {onSendTo && (
-          <>
-            <Btn variant="ghost" className="text-xs" onClick={() => onSendTo("email")}>
-              → Email draft
-            </Btn>
-            <Btn variant="ghost" className="text-xs" onClick={() => onSendTo("social")}>
-              → Social draft
-            </Btn>
-            <Btn variant="ghost" className="text-xs" onClick={() => onSendTo("calendar")}>
-              → Content calendar
-            </Btn>
-          </>
         )}
       </div>
 

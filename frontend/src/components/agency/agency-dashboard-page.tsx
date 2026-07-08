@@ -78,11 +78,11 @@ export function AgencyDashboardPage() {
   const usage = subAccount?.usage;
 
   return (
-    <div className="space-y-6">
+    <div className="space-y-6" data-testid="agency-page">
       <div className="flex flex-wrap items-start justify-between gap-4">
         <div>
-          <h1 className="font-heading text-2xl font-bold">Agency overview</h1>
-          <p className="text-sm text-text-muted mt-1">
+          <h1 className="type-h1 text-text-primary">Agency overview</h1>
+          <p className="mt-1.5 type-body text-text-muted">
             Roll-up across all clients in this sub-account
           </p>
         </div>
@@ -91,7 +91,7 @@ export function AgencyDashboardPage() {
             <select
               value={subAccountId}
               onChange={(e) => setSubAccountId(e.target.value)}
-              className="rounded-card border border-border-hairline bg-navy-deep/60 px-3 py-2 text-sm"
+              className="rounded-card border border-border-hairline bg-navy-base/40 px-3 py-2 type-body text-text-primary"
             >
               {subAccounts.map((s) => (
                 <option key={s._id} value={s._id}>
@@ -152,6 +152,10 @@ export function AgencyDashboardPage() {
                   <tr className="text-left text-text-muted border-b border-border-hairline">
                     <th className="pb-2 pr-4">Client</th>
                     <th className="pb-2 pr-4">Health</th>
+                    <th className="pb-2 pr-4">Deals</th>
+                    <th className="pb-2 pr-4">Overdue</th>
+                    <th className="pb-2 pr-4">Approvals</th>
+                    <th className="pb-2 pr-4">Last activity</th>
                     <th className="pb-2 pr-4">Spend</th>
                     <th className="pb-2 pr-4">Leads</th>
                     <th className="pb-2 pr-4">MRR</th>
@@ -164,6 +168,24 @@ export function AgencyDashboardPage() {
                       <td className="py-2 pr-4 font-medium">{row.name}</td>
                       <td className={cn("py-2 pr-4", healthColor(row.healthScore))}>
                         {row.healthScore}
+                      </td>
+                      <td className="py-2 pr-4">{row.activeDeals ?? 0}</td>
+                      <td
+                        className={cn(
+                          "py-2 pr-4",
+                          (row.overdueInvoices ?? 0) > 0 && "text-status-red"
+                        )}
+                      >
+                        {row.overdueInvoices ?? 0}
+                      </td>
+                      <td className="py-2 pr-4">{row.pendingApprovals ?? 0}</td>
+                      <td className="py-2 pr-4 text-text-muted">
+                        {row.lastActivityAt
+                          ? new Date(row.lastActivityAt).toLocaleDateString(undefined, {
+                              month: "short",
+                              day: "numeric",
+                            })
+                          : "—"}
                       </td>
                       <td className="py-2 pr-4">{formatINR(row.spend, true)}</td>
                       <td className="py-2 pr-4">{formatNumber(row.leads)}</td>

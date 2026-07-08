@@ -10,29 +10,24 @@ export type BadgeVariant =
   | "muted"
   | "live";
 
-const VARIANTS: Record<BadgeVariant, string> = {
-  default:
-    "bg-accent-royal/15 text-accent-cyan border-accent-royal/30",
-  accent:
-    "bg-accent-cyan/10 text-accent-cyan border-accent-cyan/30",
-  success:
-    "bg-status-green/15 text-status-green border-status-green/30",
-  warning:
-    "bg-status-amber/15 text-status-amber border-status-amber/30",
-  danger:
-    "bg-status-red/15 text-status-red border-status-red/30",
-  info:
-    "bg-status-info/15 text-status-info border-status-info/30",
-  muted:
-    "bg-navy-raised text-text-muted border-border-hairline",
-  live:
-    "bg-status-green/15 text-status-green border-status-green/30",
+export const BADGE_VARIANT_CLASSES: Record<BadgeVariant, string> = {
+  default: "bg-accent-royal/12 text-accent-cyan border-accent-royal/25",
+  accent: "bg-accent-cyan/8 text-accent-cyan border-accent-cyan/22",
+  success: "bg-status-green/12 text-status-green border-status-green/28",
+  warning: "bg-status-amber/12 text-status-amber border-status-amber/28",
+  danger: "bg-status-red/12 text-status-red border-status-red/28",
+  info: "bg-status-info/12 text-status-info border-status-info/28",
+  muted: "bg-navy-raised/80 text-text-muted border-border-hairline",
+  live: "bg-status-green/12 text-status-green border-status-green/28",
 };
+
+const VARIANTS = BADGE_VARIANT_CLASSES;
 
 interface BadgeProps extends React.HTMLAttributes<HTMLSpanElement> {
   variant?: BadgeVariant;
   size?: "sm" | "md";
   dot?: boolean;
+  icon?: React.ReactNode;
   children: React.ReactNode;
   className?: string;
 }
@@ -41,6 +36,7 @@ export function Badge({
   variant = "default",
   size = "md",
   dot = false,
+  icon,
   children,
   className,
   ...props
@@ -49,18 +45,19 @@ export function Badge({
     <span
       {...props}
       className={cn(
-        "inline-flex items-center gap-1.5 rounded-full border font-medium capitalize",
-        size === "sm" ? "px-2 py-0.5 text-[10px]" : "px-2.5 py-0.5 text-xs",
+        "inline-flex items-center gap-1.5 rounded-full border font-medium",
+        size === "sm" ? "px-2 py-0.5 text-[10px] tracking-wide" : "px-2.5 py-0.5 text-xs tracking-wide",
         VARIANTS[variant],
         className
       )}
     >
+      {icon}
       {dot && (
         <span
           className={cn(
             "h-1.5 w-1.5 rounded-full",
             variant === "live" || variant === "success"
-              ? "bg-status-green animate-pulse"
+              ? "bg-status-green motion-safe:animate-pulse"
               : "bg-current opacity-70"
           )}
           aria-hidden

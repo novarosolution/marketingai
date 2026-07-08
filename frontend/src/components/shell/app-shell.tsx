@@ -7,6 +7,7 @@ import { TopBar } from "./top-bar";
 import { PageTransition } from "./page-transition";
 import { MobileNav } from "./mobile-nav";
 import { CommandPaletteProvider } from "./command-palette";
+import { SidebarProvider } from "./sidebar-context";
 import { MobileMenuProvider } from "./mobile-menu-context";
 import { KeyboardShortcutsProvider } from "./keyboard-shortcuts";
 import { FirstRunShell } from "@/components/onboarding/first-run-shell";
@@ -63,6 +64,7 @@ export function AppShell({ children }: { children: React.ReactNode }) {
 
   return (
     <CommandPaletteProvider>
+    <SidebarProvider>
     <MobileMenuProvider>
     <KeyboardShortcutsProvider>
     <div className="relative min-h-screen bg-navy-deep">
@@ -89,6 +91,7 @@ export function AppShell({ children }: { children: React.ReactNode }) {
     </div>
     </KeyboardShortcutsProvider>
     </MobileMenuProvider>
+    </SidebarProvider>
     </CommandPaletteProvider>
   );
 }

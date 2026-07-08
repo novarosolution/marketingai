@@ -292,3 +292,4 @@ Quick checklist: `ENV=prod`, `COOKIE_SECURE=true`, `FRONTEND_ORIGIN` + `API_BASE
 |---|---|---|
 | Agency (founder) | `chaudharykuldip453@gmail.com` | `Kuldip@1027` |
 | Client portal | `portal@sahajclinic.in` | `client123` |
+# marketingai

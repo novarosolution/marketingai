@@ -26,7 +26,8 @@ import type {
 } from "@/lib/types";
 import { Panel } from "@/components/ui/panel";
 import { Btn } from "@/components/ui/btn";
-import { EmptyState } from "@/components/ui/empty-state";
+import { Badge } from "@/components/ui/badge";
+import { ModuleEmptyState } from "@/components/onboarding/module-empty-state";
 import { PanelSkeleton } from "@/components/ui/skeleton";
 import { ListToolbar } from "@/components/ui/list-toolbar";
 import { Pagination } from "@/components/ui/pagination";
@@ -35,7 +36,7 @@ import { FormField } from "@/components/ui/form-field";
 import { Input } from "@/components/ui/input";
 import { useConfirm } from "@/components/ui/modal";
 import { GrowPageShell } from "@/components/grow/grow-page-shell";
-import { Badge } from "@/components/ui/badge";
+import { AiFeedbackBar } from "@/components/ai/ai-feedback-bar";
 import { cn } from "@/lib/cn";
 
 const PAGE_SIZE = 10;
@@ -486,7 +487,14 @@ export function FunnelsPage() {
 
   if (!clientId) {
     return (
-      <EmptyState title="No client selected" description="Pick a client to manage funnels." />
+      <ModuleEmptyState
+        preset="no-client"
+        action={
+          <Link href="/clients">
+            <Btn variant="primary">Add a client</Btn>
+          </Link>
+        }
+      />
     );
   }
 
@@ -559,16 +567,19 @@ export function FunnelsPage() {
         ) : isError ? (
           <QueryError message={getErrorMessage(error)} onRetry={() => refetch()} />
         ) : !funnels.length && !selectedId ? (
-          <EmptyState
-            title={debouncedSearch ? "No funnels match" : "No funnels yet"}
+          <ModuleEmptyState
+            preset={debouncedSearch ? undefined : "funnels-empty"}
+            icon={debouncedSearch ? "search" : undefined}
+            title={debouncedSearch ? "No funnels match" : undefined}
+            whatIs={debouncedSearch ? "Try a different search term." : undefined}
             description={
               debouncedSearch
-                ? "Try a different search term."
+                ? "Clear search or create a new funnel."
                 : "Design a funnel with AI or create one manually."
             }
             action={
               canWrite ? (
-                <Btn data-testid="create-funnel-btn" onClick={() => createMutation.mutate()}>
+                <Btn variant="primary" data-testid="create-funnel-btn" onClick={() => createMutation.mutate()}>
                   Create funnel
                 </Btn>
               ) : undefined
@@ -712,7 +723,16 @@ export function FunnelsPage() {
                   </Btn>
                 </div>
                 {aiRationale && (
-                  <p className="mt-2 text-xs text-text-secondary">{aiRationale}</p>
+                  <>
+                    <p className="mt-2 text-xs text-text-secondary">{aiRationale}</p>
+                    <AiFeedbackBar
+                      className="mt-2"
+                      content={`${name}\n${aiRationale}`}
+                      feature="generic"
+                      prompt={goal}
+                      clientId={clientId}
+                    />
+                  </>
                 )}
               </div>
             )}

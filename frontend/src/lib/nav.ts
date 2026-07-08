@@ -32,22 +32,26 @@ export const NAV_GROUPS: NavGroup[] = [
     defaultOpen: true,
     items: [
       { href: "/strategist", label: "AI Strategist", shortLabel: "AI", icon: "strategist" },
+      { href: "/personal", label: "Personal", shortLabel: "Personal", icon: "strategist" },
+      { href: "/memory", label: "Memory", icon: "strategist" },
+      { href: "/brain", label: "Novaro Brain", icon: "strategist" },
+      { href: "/brain/analytics", label: "Brain ROI", icon: "analytics" },
       { href: "/studio", label: "Studio", icon: "studio" },
       { href: "/content", label: "Content Planner", icon: "content" },
     ],
   },
   {
     id: "grow",
-    label: "Grow",
+    label: "CRM & Grow",
     defaultOpen: true,
     items: [
       { href: "/contacts", label: "CRM", icon: "contacts" },
-      { href: "/growth/opportunities", label: "Opportunities", icon: "opportunities" },
       { href: "/deals", label: "Pipeline", icon: "deals" },
+      { href: "/campaigns", label: "Campaigns", icon: "campaigns" },
       { href: "/funnels", label: "Funnels", icon: "funnels" },
       { href: "/forms", label: "Forms", icon: "forms" },
       { href: "/landing-pages", label: "Landing Pages", icon: "landing" },
-      { href: "/campaigns", label: "Campaigns", icon: "campaigns" },
+      { href: "/growth/opportunities", label: "Opportunities", icon: "opportunities" },
     ],
   },
   {
@@ -75,14 +79,16 @@ export const NAV_GROUPS: NavGroup[] = [
   },
   {
     id: "run",
-    label: "Run",
+    label: "Operations",
+    defaultOpen: false,
     items: [
-      { href: "/appointments", label: "Calendar", icon: "appointments" },
-      { href: "/tasks", label: "Tasks", icon: "tasks" },
-      { href: "/invoices", label: "Invoicing", icon: "invoices" },
       { href: "/clients", label: "Clients", icon: "clients" },
-      { href: "/clients/setup", label: "Client setup", icon: "setup" },
       { href: "/clients/profile", label: "Client profile", icon: "profile" },
+      { href: "/clients/setup", label: "Client setup", icon: "setup" },
+      { href: "/tasks", label: "Tasks", icon: "tasks" },
+      { href: "/appointments", label: "Calendar", icon: "appointments" },
+      { href: "/invoices", label: "Invoicing", icon: "invoices" },
+      { href: "/approvals", label: "Approvals", icon: "tasks" },
       { href: "/agency", label: "Agency", shortLabel: "Agency", icon: "agency" },
       { href: "/billing", label: "Billing", icon: "billing" },
       { href: "/settings", label: "Settings", icon: "settings" },
@@ -125,10 +131,10 @@ export function isNavActive(pathname: string, href: string): boolean {
   return pathname.startsWith(`${href}/`);
 }
 
-/** Mobile bottom bar — 4 destinations + More (opens command palette) */
+/** Mobile bottom bar — Home, Chat, Approvals, Clients + More menu */
 export const NAV_MOBILE: NavItem[] = [
-  { href: "/", label: "Dashboard", shortLabel: "Home" },
-  { href: "/strategist", label: "AI Strategist", shortLabel: "AI" },
-  { href: "/inbox", label: "Inbox", shortLabel: "Inbox" },
-  { href: "/tasks", label: "Tasks", shortLabel: "Tasks" },
+  { href: "/", label: "Dashboard", shortLabel: "Home", icon: "dashboard" },
+  { href: "/strategist", label: "AI Strategist", shortLabel: "Chat", icon: "strategist" },
+  { href: "/approvals", label: "Approvals", shortLabel: "Approve", icon: "tasks" },
+  { href: "/clients", label: "Clients", shortLabel: "Clients", icon: "clients" },
 ];

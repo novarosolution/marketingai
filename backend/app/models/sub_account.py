@@ -66,6 +66,8 @@ class ClientHealthRow(MongoModel):
     last_activity_at: str | None = Field(default=None, alias="lastActivityAt")
     sub_account_id: str | None = Field(default=None, alias="subAccountId")
     sub_account_name: str | None = Field(default=None, alias="subAccountName")
+    churn_risk_pct: int | None = Field(default=None, alias="churnRiskPct")
+    churn_reasons: list[str] = Field(default_factory=list, alias="churnReasons")
 
 
 class TeamFeedItem(MongoModel):

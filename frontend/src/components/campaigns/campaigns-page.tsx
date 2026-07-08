@@ -13,13 +13,14 @@ import { GrowPageShell } from "@/components/grow/grow-page-shell";
 import { Panel } from "@/components/ui/panel";
 import { Btn } from "@/components/ui/btn";
 import { Chip } from "@/components/ui/chip";
-import { EmptyState } from "@/components/ui/empty-state";
+import { ModuleEmptyState } from "@/components/onboarding/module-empty-state";
+import { KpiCard } from "@/components/ui/kpi-card";
 import { Markdown } from "@/components/ui/markdown";
 import { PanelSkeleton } from "@/components/ui/skeleton";
 import { QueryError } from "@/components/ui/query-error";
 import { ListToolbar } from "@/components/ui/list-toolbar";
 import { Table } from "@/components/ui/table";
-import { KpiCard } from "@/components/ui/kpi-card";
+import { AiFeedbackBar } from "@/components/ai/ai-feedback-bar";
 
 export function CampaignsPage() {
   const { clientId, client } = useClient();
@@ -175,6 +176,11 @@ export function CampaignsPage() {
               <Markdown
                 content={`## ${brief.name}\n\n**Objective:** ${brief.objective}\n\n**Audience:** ${brief.audience}\n\n**Offer:** ${brief.offer}\n\n**Timeline:** ${brief.timeline}\n\n**Key KPI:** ${brief.keyKpi}\n\n**Budget:**\n${brief.channelsBudget.map((c) => `- ${c.channel}: ${formatINR(c.budgetInr)} — ${c.rationale}`).join("\n")}\n\n**Ad angles:**\n${brief.adAngles.map((a) => `- ${a}`).join("\n")}`}
               />
+              <AiFeedbackBar
+                content={`${brief.name}\nObjective: ${brief.objective}\nAudience: ${brief.audience}\nOffer: ${brief.offer}`}
+                feature="campaign_brief"
+                clientId={clientId}
+              />
               <Btn
                 className="w-full"
                 disabled={saveDraftMutation.isPending}
@@ -192,9 +198,16 @@ export function CampaignsPage() {
           ) : isError ? (
             <QueryError onRetry={() => refetch()} />
           ) : !filtered.length ? (
-            <EmptyState
-              title={campaigns?.length ? "No matches" : "No campaigns yet"}
-              description="Generate an AI brief and save it as a draft, or adjust filters."
+            <ModuleEmptyState
+              preset={campaigns?.length ? undefined : "campaigns-empty"}
+              icon={campaigns?.length ? "search" : undefined}
+              title={campaigns?.length ? "No matches" : undefined}
+              whatIs={campaigns?.length ? "Adjust filters to find campaigns." : undefined}
+              description={
+                campaigns?.length
+                  ? "Try clearing search or status filters."
+                  : "Generate an AI brief in the panel, then save it as a draft campaign."
+              }
             />
           ) : (
             <Panel title="Campaign results" subtitle="Cross-channel performance">

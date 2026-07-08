@@ -9,6 +9,8 @@ import { Panel } from "@/components/ui/panel";
 import { Btn } from "@/components/ui/btn";
 import { Chip } from "@/components/ui/chip";
 import { Markdown } from "@/components/ui/markdown";
+import { AiFeedbackBar } from "@/components/ai/ai-feedback-bar";
+import { ContextUsedExpander } from "@/components/ai/context-used-expander";
 import { PanelSkeleton } from "@/components/ui/skeleton";
 
 export function AiBriefingPanel() {
@@ -93,6 +95,8 @@ export function AiBriefingPanel() {
       ) : (
         <div className="space-y-4">
           <Markdown content={briefing.summary} />
+          <AiFeedbackBar content={briefing.summary} feature="briefing" clientId={clientId} className="mt-2" />
+          <ContextUsedExpander contextUsed={briefing.contextUsed} />
           <ul className="space-y-2">
             {briefing.priorities.map((p) => (
               <li

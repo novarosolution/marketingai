@@ -30,7 +30,8 @@ export function Tooltip({
       <span
         role="tooltip"
         className={cn(
-          "pointer-events-none absolute z-toast whitespace-nowrap rounded-sm border border-border-hairline bg-navy-raised px-2 py-1 text-[11px] text-text-secondary opacity-0 shadow-panel transition-opacity duration-fast ease-out",
+          "pointer-events-none absolute z-toast max-w-[220px] whitespace-normal rounded-card border border-border-hairline bg-navy-raised/95 px-2.5 py-1.5 type-caption text-text-secondary opacity-0 shadow-panel backdrop-blur-sm",
+          "transition-opacity duration-fast ease-out",
           "group-hover/tooltip:opacity-100 group-focus-within/tooltip:opacity-100",
           SIDE[side]
         )}

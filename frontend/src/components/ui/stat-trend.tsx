@@ -12,10 +12,16 @@ function trendFromValue(value: number | null | undefined): TrendDirection {
   return "neutral";
 }
 
-const TREND_COLOR: Record<TrendDirection, string> = {
+const TREND_STYLE: Record<TrendDirection, string> = {
   up: "text-status-green",
   down: "text-status-red",
   neutral: "text-text-muted",
+};
+
+const TREND_ICON: Record<TrendDirection, string> = {
+  up: "↑",
+  down: "↓",
+  neutral: "→",
 };
 
 type StatTrendProps = {
@@ -43,17 +49,18 @@ export function StatTrend({
     size === "lg" ? "text-3xl" : size === "sm" ? "text-xl" : "text-2xl";
 
   return (
-    <div className={cn("space-y-1", className)} data-testid="stat-trend">
-      <p className="type-micro uppercase tracking-wider text-text-muted">{label}</p>
-      <p className={cn("font-heading font-bold text-text-primary", valueClass)}>
+    <div className={cn("space-y-1.5", className)} data-testid="stat-trend">
+      <p className="type-label">{label}</p>
+      <p className={cn("type-data font-bold text-text-primary", valueClass)}>
         {typeof value === "number" ? value.toLocaleString("en-IN") : value}
       </p>
       {trend !== undefined && (
-        <p className={cn("type-caption", TREND_COLOR[direction])}>
+        <p className={cn("inline-flex items-center gap-1 type-caption font-medium", TREND_STYLE[direction])}>
+          <span aria-hidden>{TREND_ICON[direction]}</span>
           {formatDelta(trend)} {trendLabel}
         </p>
       )}
-      {hint && !trend && (
+      {hint && trend === undefined && (
         <p className="type-caption text-text-muted">{hint}</p>
       )}
     </div>

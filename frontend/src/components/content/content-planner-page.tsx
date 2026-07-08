@@ -1,7 +1,8 @@
 "use client";
 
-import { useMemo, useState } from "react";
 import Link from "next/link";
+import { useMemo, useState, useEffect, useRef } from "react";
+import { useRouter, useSearchParams } from "next/navigation";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { motion } from "framer-motion";
 import { api } from "@/lib/api";
@@ -11,11 +12,13 @@ import { useToast, getErrorMessage } from "@/contexts/toast-context";
 import type { AITrace, ContentItem, Paginated } from "@/lib/types";
 import { AiPageShell } from "@/components/ai/ai-page-shell";
 import { AiModelBadge } from "@/components/ai/ai-model-badge";
+import { AiFeedbackBar } from "@/components/ai/ai-feedback-bar";
 import { Panel } from "@/components/ui/panel";
 import { Btn } from "@/components/ui/btn";
-import { EmptyState } from "@/components/ui/empty-state";
+import { ModuleEmptyState } from "@/components/onboarding/module-empty-state";
 import { QueryError } from "@/components/ui/query-error";
 import { useConfirm } from "@/components/ui/modal";
+import { getPref, setPref, PREF_KEYS } from "@/lib/user-prefs";
 import { cn } from "@/lib/cn";
 
 const DAYS = ["MON", "TUE", "WED", "THU", "FRI", "SAT", "SUN"] as const;
@@ -46,6 +49,11 @@ export function ContentPlannerPage() {
   const [editIdea, setEditIdea] = useState("");
   const [scheduleAt, setScheduleAt] = useState("");
   const [lastGenerateTrace, setLastGenerateTrace] = useState<AITrace | null>(null);
+  const [lastGeneratePreview, setLastGeneratePreview] = useState("");
+
+  const router = useRouter();
+  const searchParams = useSearchParams();
+  const createHandled = useRef(false);
 
   const itemsQ = useQuery({
     queryKey: ["content", clientId, weekOf],
@@ -77,6 +85,14 @@ export function ContentPlannerPage() {
     },
     onSuccess: (data) => {
       setLastGenerateTrace(GENERATE_TRACE);
+      const preview =
+        data.week
+          ?.map(
+            (d: { day: string; posts: { platform: string; idea: string }[] }) =>
+              `${d.day}: ${d.posts.map((p) => `${p.platform} — ${p.idea}`).join("; ")}`
+          )
+          .join("\n") || `${data.savedCount} posts generated`;
+      setLastGeneratePreview(preview);
       toast(`${data.savedCount} posts generated`, "success");
       queryClient.invalidateQueries({ queryKey: ["content", clientId, weekOf] });
     },
@@ -85,15 +101,17 @@ export function ContentPlannerPage() {
 
   const createMutation = useMutation({
     mutationFn: async (day: (typeof DAYS)[number]) => {
+      const platform = getPref(PREF_KEYS.contentPlatform, "ig");
       await api.post("/content", {
         clientId,
         weekOf,
         day,
-        platform: "ig",
+        platform,
         idea: "New post idea",
         caption: "",
         status: "idea",
       });
+      setPref(PREF_KEYS.contentDay, day);
     },
     onSuccess: () => {
       queryClient.invalidateQueries({ queryKey: ["content", clientId, weekOf] });
@@ -101,6 +119,14 @@ export function ContentPlannerPage() {
     },
     onError: (e) => toast(getErrorMessage(e)),
   });
+
+  useEffect(() => {
+    if (searchParams.get("create") !== "content" || !clientId || createHandled.current) return;
+    createHandled.current = true;
+    const day = getPref<(typeof DAYS)[number]>(PREF_KEYS.contentDay, "MON");
+    createMutation.mutate(day);
+    router.replace("/content", { scroll: false });
+  }, [searchParams, clientId, createMutation, router]);
 
   const updateMutation = useMutation({
     mutationFn: async (payload: {
@@ -178,16 +204,17 @@ export function ContentPlannerPage() {
       subtitle="Weekly calendar — generate with AI, refine in Studio, push to social with approval"
       action={
         <div className="flex gap-2">
-          <Link href="/studio">
-            <Btn variant="ghost">Open Studio</Btn>
-          </Link>
           <Btn
+            variant="primary"
             data-testid="content-generate-week"
             disabled={generateMutation.isPending}
             onClick={() => generateMutation.mutate()}
           >
             {generateMutation.isPending ? "Generating…" : "Generate week with AI"}
           </Btn>
+          <Link href="/studio">
+            <Btn variant="ghost" className="text-xs">Studio</Btn>
+          </Link>
         </div>
       }
       toolbar={
@@ -221,19 +248,36 @@ export function ContentPlannerPage() {
         <div className="rounded-card border border-border-hairline bg-navy-deep/40 p-3">
           <p className="type-caption text-text-muted mb-1">Last AI generation</p>
           <AiModelBadge trace={lastGenerateTrace} />
+          {lastGeneratePreview && (
+            <AiFeedbackBar
+              className="mt-2"
+              content={lastGeneratePreview}
+              feature="content"
+              prompt="Generate week with AI"
+              clientId={clientId}
+            />
+          )}
         </div>
       )}
 
       {itemsQ.isLoading ? null : itemsQ.isError ? (
         <QueryError onRetry={() => itemsQ.refetch()} />
       ) : !(itemsQ.data ?? []).length ? (
-        <EmptyState
-          title="Calendar is empty"
-          description={`No posts for week of ${weekOf}. Generate with AI or add manually.`}
+        <ModuleEmptyState
+          preset="content-empty"
           action={
-            <Btn disabled={generateMutation.isPending} onClick={() => generateMutation.mutate()}>
-              Generate week
-            </Btn>
+            <div className="flex flex-col gap-2 sm:flex-row">
+              <Btn
+                variant="primary"
+                disabled={generateMutation.isPending}
+                onClick={() => generateMutation.mutate()}
+              >
+                {generateMutation.isPending ? "Generating…" : "Generate week with AI"}
+              </Btn>
+              <Btn variant="ghost" onClick={() => createMutation.mutate("MON")}>
+                Add single post
+              </Btn>
+            </div>
           }
         />
       ) : (
@@ -247,7 +291,7 @@ export function ContentPlannerPage() {
               className="glass-card flex min-h-[200px] flex-col"
             >
               <div className="flex items-center justify-between border-b border-border-hairline px-3 py-2">
-                <p className="font-heading text-sm font-semibold text-text-primary">{day}</p>
+                <p className="type-label text-text-primary">{day}</p>
                 <button type="button" className="text-xs text-accent-cyan" onClick={() => createMutation.mutate(day)}>
                   +
                 </button>
@@ -288,7 +332,7 @@ export function ContentPlannerPage() {
             className="glass-card w-full max-w-lg p-5"
             data-testid="content-edit-modal"
           >
-            <h3 className="font-heading text-lg font-semibold text-text-primary">Edit post</h3>
+            <h3 className="type-h3 text-text-primary">Edit post</h3>
             <p className="type-caption text-text-muted mt-1">
               {client?.name} · {editing.day} · {PLATFORMS[editing.platform]}
             </p>

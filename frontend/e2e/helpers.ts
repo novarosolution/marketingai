@@ -8,6 +8,8 @@ export const PORTAL_PASSWORD = process.env.PLAYWRIGHT_PORTAL_PASSWORD ?? "client
 /** Seeded demo slugs (see backend/app/seed.py). */
 export const LANDING_SLUG = "sahaj-clinic-offer";
 export const BOOKING_SLUG = "sahaj-clinic";
+/** Primary seeded client with CRM contacts, deals, and metrics. */
+export const DEMO_CLIENT_NAME = "Sahaj Clinic";
 
 /** Sidebar is an `<aside>` (complementary), not a `<nav>`. */
 export function mainNav(page: Page) {
@@ -20,7 +22,7 @@ export async function loginDashboard(page: Page) {
   await page.getByTestId("login-password").fill(DEMO_PASSWORD);
   await page.getByTestId("login-submit").click();
   await expect(page).toHaveURL("/", { timeout: 20_000 });
-  await expect(page.getByTestId("dashboard-page")).toBeVisible({ timeout: 15_000 });
+  await expect(page.getByTestId("command-center")).toBeVisible({ timeout: 15_000 });
 }
 
 export async function loginPortal(page: Page) {
@@ -42,21 +44,28 @@ export async function mockAiChatStream(page: Page, text: string, conversationId 
   });
 }
 
-export async function ensureClientSelected(page: Page) {
-  await page.goto("/");
-  await expect(page.getByTestId("dashboard-page")).toBeVisible({ timeout: 20_000 });
-  const combo = page.getByRole("combobox", { name: "Select client" });
-  if (await combo.isVisible()) {
-    const options = combo.locator("option");
-    const count = await options.count();
-    if (count > 0) {
-      const value = await combo.inputValue();
-      if (!value) {
-        await combo.selectOption({ index: 0 });
-      }
-    }
+/** Select a client via the top-bar client switcher dropdown. */
+export async function selectClient(page: Page, clientName = DEMO_CLIENT_NAME) {
+  const switcher = page.getByTestId("client-switcher");
+  await expect(switcher).toBeVisible({ timeout: 15_000 });
+
+  const label = (await switcher.innerText()).trim();
+  if (label.includes(clientName)) {
+    await page.waitForFunction(() => localStorage.getItem("novaro_client_id"));
+    return;
   }
+
+  await switcher.click();
+  const menu = page.getByTestId("client-switcher-menu");
+  await expect(menu).toBeVisible({ timeout: 5_000 });
+  await menu.getByRole("option", { name: new RegExp(clientName, "i") }).click();
   await page.waitForFunction(() => localStorage.getItem("novaro_client_id"));
+}
+
+export async function ensureClientSelected(page: Page, clientName = DEMO_CLIENT_NAME) {
+  await page.goto("/");
+  await expect(page.getByTestId("command-center")).toBeVisible({ timeout: 20_000 });
+  await selectClient(page, clientName);
 }
 
 export async function mockAiSummarizeContact(page: Page, summary: string, nextStep: string) {

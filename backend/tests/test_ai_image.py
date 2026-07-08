@@ -7,7 +7,11 @@ from unittest.mock import AsyncMock, MagicMock, patch
 import pytest
 
 from app.services.ai_providers.base import ImageGenerateResult
-from app.services.ai_providers.registry import generate_image_with_fallback
+from app.services.ai_providers.registry import (
+    build_image_chain,
+    generate_image_with_fallback,
+)
+from app.services.ai_providers.pollinations import PollinationsProvider
 from app.services.ai_service import AIServiceError
 
 
@@ -36,11 +40,18 @@ async def test_image_fallback_tries_pollinations_after_bedrock_fails():
         "app.services.ai_providers.registry.HuggingFaceProvider"
     ) as hf_cls, patch(
         "app.services.ai_providers.registry.CloudflareProvider"
-    ) as cf_cls:
+    ) as cf_cls, patch(
+        "app.services.ai_providers.registry.build_image_chain",
+        return_value=[bedrock_cls, poll_cls, hf_cls],
+    ):
         bedrock_cls.return_value.is_available.return_value = True
         bedrock_cls.return_value.generate_image = AsyncMock(side_effect=bedrock_fail)
+        bedrock_cls.return_value.name = "bedrock"
+        bedrock_cls.name = "bedrock"
         poll_cls.return_value.is_available.return_value = True
         poll_cls.return_value.generate_image = AsyncMock(return_value=pollinations_ok)
+        poll_cls.return_value.name = "pollinations"
+        poll_cls.name = "pollinations"
         hf_cls.return_value.is_available.return_value = False
         cf_cls.return_value.is_available.return_value = False
 
@@ -60,10 +71,10 @@ async def test_image_all_providers_fail_raises():
         def is_available(self):
             return True
 
-        async def generate_image(self, prompt, *, width=1024, height=1024):
+        async def generate_image(self, prompt, *, width=1024, height=1024, **kwargs):
             raise AIServiceError("failed", status_code=502)
 
-    with patch("app.services.ai_providers.registry.IMAGE_CHAIN", [FailProvider, FailProvider]):
+    with patch("app.services.ai_providers.registry.build_image_chain", return_value=[FailProvider, FailProvider]):
         with pytest.raises(AIServiceError, match="Image generation failed"):
             await generate_image_with_fallback("test")
 
@@ -74,6 +85,7 @@ async def test_generate_client_image_saves_asset():
 
     mock_db = MagicMock()
     mock_db.assets.insert_one = AsyncMock(return_value=MagicMock(inserted_id="abc123"))
+    mock_db.studio_generations.insert_one = AsyncMock(return_value=MagicMock(inserted_id="hist123"))
 
     image = _fake_image("pollinations")
     image.meta["attempts"] = [{"provider": "pollinations", "ok": True}]
@@ -89,9 +101,13 @@ async def test_generate_client_image_saves_asset():
         "app.services.ai_image.cascade_generate_json",
         new_callable=AsyncMock,
         side_effect=[
-            ({"prompt": "brand prompt"}, {"mode": "draft+finalize"}),
+            ({"prompt": "brand prompt", "negativePrompt": ""}, {"mode": "draft+finalize"}),
             ({"caption": "Great post", "altText": "Wellness image", "tags": ["wellness"]}, {}),
         ],
+    ), patch(
+        "app.services.ai_image.get_brand_kit",
+        new_callable=AsyncMock,
+        return_value=None,
     ), patch(
         "app.services.ai_image.generate_image_with_fallback",
         new_callable=AsyncMock,
@@ -115,3 +131,18 @@ async def test_generate_client_image_saves_asset():
     assert result["assetId"] == "abc123"
     assert result["caption"] == "Great post"
     mock_db.assets.insert_one.assert_awaited_once()
+
+
+def test_build_image_chain_pollinations_always_present():
+    names = [c().name for c in build_image_chain(premium=False)]
+    assert PollinationsProvider().name in names
+
+
+def test_premium_chain_includes_pollinations_after_paid():
+    names = [c().name for c in build_image_chain(premium=True)]
+    assert "pollinations" in names
+    # Pollinations must appear before HF/Cloudflare fallbacks
+    pi = names.index("pollinations")
+    for later in ("huggingface", "cloudflare"):
+        if later in names:
+            assert pi < names.index(later)

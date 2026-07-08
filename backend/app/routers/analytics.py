@@ -54,10 +54,13 @@ async def analytics_timeseries(
     client_id: str = Query(..., alias="clientId"),
     metric: str = Query("spend"),
     range: RangeKey = Query("30d"),
+    include_prior: bool = Query(False, alias="includePrior"),
     db: AsyncIOMotorDatabase = Depends(get_db),
 ) -> TimeseriesResponse:
     """Daily chart series for a single metric."""
-    data = await analytics_service.get_timeseries(db, client_id, metric, range)
+    data = await analytics_service.get_timeseries(
+        db, client_id, metric, range, include_prior=include_prior
+    )
     return TimeseriesResponse.model_validate(data)
 
 

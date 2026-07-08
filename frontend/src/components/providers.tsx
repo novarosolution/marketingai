@@ -6,7 +6,11 @@ import { AuthProvider } from "@/contexts/auth-context";
 import { ClientProvider } from "@/contexts/client-context";
 import { SubAccountProvider } from "@/contexts/sub-account-context";
 import { ToastProvider } from "@/contexts/toast-context";
+import { AgencyBrandingProvider } from "@/contexts/agency-branding-context";
+import { ThemeProvider } from "@/contexts/theme-context";
 import { ConfirmProvider } from "@/components/ui/modal";
+import { PwaProvider } from "@/components/pwa/pwa-provider";
+import { RealtimeSyncProvider } from "@/components/realtime/realtime-sync-provider";
 
 export function Providers({ children }: { children: React.ReactNode }) {
   const [queryClient] = useState(
@@ -25,15 +29,23 @@ export function Providers({ children }: { children: React.ReactNode }) {
 
   return (
     <QueryClientProvider client={queryClient}>
-      <AuthProvider>
-        <SubAccountProvider>
-          <ClientProvider>
-            <ToastProvider>
-              <ConfirmProvider>{children}</ConfirmProvider>
-            </ToastProvider>
-          </ClientProvider>
-        </SubAccountProvider>
-      </AuthProvider>
+      <ThemeProvider>
+        <AuthProvider>
+          <RealtimeSyncProvider>
+          <AgencyBrandingProvider>
+          <SubAccountProvider>
+            <ClientProvider>
+              <ToastProvider>
+                <ConfirmProvider>
+                  <PwaProvider>{children}</PwaProvider>
+                </ConfirmProvider>
+              </ToastProvider>
+            </ClientProvider>
+          </SubAccountProvider>
+          </AgencyBrandingProvider>
+          </RealtimeSyncProvider>
+        </AuthProvider>
+      </ThemeProvider>
     </QueryClientProvider>
   );
 }

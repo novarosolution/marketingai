@@ -7,6 +7,8 @@ import logging
 from motor.motor_asyncio import AsyncIOMotorDatabase
 
 from app.config import settings
+from app.services.brand_resolver import resolve_client_branding
+from app.services.agency_branding_service import effective_email_from, get_team_agency_branding
 from app.models.common import utc_now
 from app.services.email_provider import send_email_with_attachment
 from app.services.invoice_pdf import invoice_to_pdf
@@ -52,6 +54,11 @@ async def send_invoice(
     client_id = str(invoice["clientId"])
     contact = await get_doc_or_404(db.contacts, str(invoice["contactId"]))
     client = await get_doc_or_404(db.clients, client_id)
+    branding = await resolve_client_branding(db, client_id=client_id)
+    business_name = branding.brand_name or client.get("name", "")
+    team_id = client.get("teamId")
+    agency = await get_team_agency_branding(db, team_id) if team_id else None
+    email_from = effective_email_from(agency) if agency else settings.email_from
 
     payment_link = invoice.get("paymentLink", "")
     if create_payment_link and invoice.get("status") not in ("paid",) and not payment_link:
@@ -91,7 +98,7 @@ async def send_invoice(
     body = _build_message(
         doc_type="Invoice",
         number=invoice.get("invoiceNumber", ""),
-        business_name=client.get("name", "Novaro"),
+        business_name=business_name,
         amount=float(invoice.get("amount", 0)),
         currency=invoice.get("currency", "INR"),
         due_label="Due date",
@@ -102,7 +109,7 @@ async def send_invoice(
     pdf = invoice_to_pdf(
         doc_type="Invoice",
         number=invoice.get("invoiceNumber", ""),
-        business_name=client.get("name", "Novaro"),
+        business_name=business_name,
         contact_name=contact.get("name", ""),
         items=invoice.get("items") or [],
         subtotal=float(invoice.get("subtotal", 0)),
@@ -113,6 +120,10 @@ async def send_invoice(
         due_or_valid=due,
         notes=invoice.get("notes", ""),
         status=invoice.get("status", ""),
+        logo_url=branding.logo_url,
+        accent_color=branding.primary_color,
+        footer_product=branding.product_name,
+        footer_support=branding.support_email,
     )
 
     results: dict = {"payment": link_result}
@@ -125,10 +136,11 @@ async def send_invoice(
                     continue
                 await send_email_with_attachment(
                     to=email,
-                    subject=f"Invoice {invoice.get('invoiceNumber')} from {client.get('name', 'Novaro')}",
+                    subject=f"Invoice {invoice.get('invoiceNumber')} from {business_name}",
                     html=f"<p>{body.replace(chr(10), '<br/>')}</p>",
                     attachment_bytes=pdf,
                     attachment_name=f"{invoice.get('invoiceNumber', 'invoice')}.pdf",
+                    from_email=email_from,
                 )
                 results["email"] = True
             elif channel in ("whatsapp", "sms"):
@@ -179,13 +191,18 @@ async def send_estimate(
     client_id = str(estimate["clientId"])
     contact = await get_doc_or_404(db.contacts, str(estimate["contactId"]))
     client = await get_doc_or_404(db.clients, client_id)
+    branding = await resolve_client_branding(db, client_id=client_id)
+    business_name = branding.brand_name or client.get("name", "")
+    team_id = client.get("teamId")
+    agency = await get_team_agency_branding(db, team_id) if team_id else None
+    email_from = effective_email_from(agency) if agency else settings.email_from
 
     valid = estimate.get("validUntil")
     valid_str = valid.strftime("%d %b %Y") if hasattr(valid, "strftime") else str(valid)
     body = _build_message(
         doc_type="Estimate",
         number=estimate.get("estimateNumber", ""),
-        business_name=client.get("name", "Novaro"),
+        business_name=business_name,
         amount=float(estimate.get("amount", 0)),
         currency=estimate.get("currency", "INR"),
         due_label="Valid until",
@@ -196,7 +213,7 @@ async def send_estimate(
     pdf = invoice_to_pdf(
         doc_type="Estimate",
         number=estimate.get("estimateNumber", ""),
-        business_name=client.get("name", "Novaro"),
+        business_name=business_name,
         contact_name=contact.get("name", ""),
         items=estimate.get("items") or [],
         subtotal=float(estimate.get("subtotal", 0)),
@@ -207,6 +224,10 @@ async def send_estimate(
         due_or_valid=valid,
         notes=estimate.get("notes", ""),
         status=estimate.get("status", ""),
+        logo_url=branding.logo_url,
+        accent_color=branding.primary_color,
+        footer_product=branding.product_name,
+        footer_support=branding.support_email,
     )
 
     results: dict = {}
@@ -219,10 +240,11 @@ async def send_estimate(
                     continue
                 await send_email_with_attachment(
                     to=email,
-                    subject=f"Estimate {estimate.get('estimateNumber')} from {client.get('name', 'Novaro')}",
+                    subject=f"Estimate {estimate.get('estimateNumber')} from {business_name}",
                     html=f"<p>{body.replace(chr(10), '<br/>')}</p>",
                     attachment_bytes=pdf,
                     attachment_name=f"{estimate.get('estimateNumber', 'estimate')}.pdf",
+                    from_email=email_from,
                 )
                 results["email"] = True
             elif channel in ("whatsapp", "sms"):

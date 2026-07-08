@@ -24,18 +24,18 @@ export function FormField({
 
   return (
     <div className={cn("space-y-1.5", className)}>
-      <label htmlFor={name} className="block text-xs font-medium text-text-secondary">
+      <label htmlFor={name} className="type-label block text-text-secondary">
         {label}
-        {required && <span className="text-status-red ml-0.5">*</span>}
+        {required && <span className="ml-0.5 text-status-red">*</span>}
       </label>
       {children}
       {hint && !error && (
-        <p id={hintId} className="text-[11px] text-text-muted">
+        <p id={hintId} className="type-caption text-text-muted">
           {hint}
         </p>
       )}
       {error && (
-        <p id={errorId} className="text-[11px] text-status-red" role="alert">
+        <p id={errorId} className="type-caption text-status-red" role="alert">
           {error}
         </p>
       )}
@@ -99,6 +99,7 @@ export function SelectField({
         id={name}
         name={name}
         aria-invalid={!!error}
+        aria-describedby={error ? `${name}-error` : hint ? `${name}-hint` : undefined}
         required={required}
         {...props}
       >
@@ -130,6 +131,7 @@ export function TextAreaField({
         id={name}
         name={name}
         aria-invalid={!!error}
+        aria-describedby={error ? `${name}-error` : hint ? `${name}-hint` : undefined}
         required={required}
         {...props}
       />

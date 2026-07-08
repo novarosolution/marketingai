@@ -11,6 +11,9 @@ type Props = {
 };
 
 const MODE_LABELS: Record<string, string> = {
+  brain: "Answered by Novaro Brain",
+  "novaro-only": "Answered by Novaro AI",
+  "novaro-only-self": "Answered by Novaro AI",
   "draft+finalize": "Free draft → Premium finalize",
   "free-only": "Free only",
   "claude-only": "Premium only",
@@ -21,36 +24,38 @@ const MODE_LABELS: Record<string, string> = {
 
 export function AiModelBadge({ trace, modelProvider, model, className }: Props) {
   const mode = trace?.mode || "unknown";
+  const isBrain = mode === "brain" || mode === "novaro-only" || mode === "novaro-only-self" || trace?.novaroOnly;
   const draft = trace?.draftProvider;
   const finalP = trace?.finalProvider || modelProvider;
   const finalM = trace?.finalModel || model;
   const latency = trace?.latencyMs;
+  const confidence = trace?.brainConfidence;
 
   return (
-    <div className={cn("space-y-1", className)} data-testid="ai-model-badge">
-      <div className="flex flex-wrap items-center gap-1.5">
-        <span className="rounded-full bg-accent-royal/15 px-2 py-0.5 text-[10px] font-medium text-accent-cyan">
-          {MODE_LABELS[mode] || mode}
+    <div className={cn("flex flex-wrap items-center gap-1.5", className)} data-testid="ai-model-badge">
+      <span
+        className={cn(
+          "rounded-full px-2 py-0.5 type-micro font-medium",
+          isBrain
+            ? "bg-status-green/15 text-status-green"
+            : "bg-accent-royal/12 text-accent-cyan"
+        )}
+      >
+        {MODE_LABELS[mode] || mode}
+      </span>
+      {finalP && !isBrain && mode !== "draft+finalize" ? (
+        <span className="type-micro text-text-muted">
+          {finalP}
+          {finalM ? ` · ${finalM}` : ""}
+          {latency != null && latency > 0 ? ` · ${(latency / 1000).toFixed(1)}s` : ""}
         </span>
-        {mode === "draft+finalize" && draft && finalP ? (
-          <span className="text-[10px] text-text-secondary">
-            Drafted by <strong>{draft}</strong>
-            {trace?.draftModel ? ` · ${trace.draftModel}` : ""} → Finalized by{" "}
-            <strong>{finalP}</strong>
-            {finalM ? ` · ${finalM}` : ""}
-          </span>
-        ) : finalP ? (
-          <span className="text-[10px] text-text-secondary">
-            <strong>{finalP}</strong>
-            {finalM ? ` · ${finalM}` : ""}
-          </span>
-        ) : null}
-        {latency != null && latency > 0 ? (
-          <span className="text-[10px] text-text-muted">{(latency / 1000).toFixed(1)}s</span>
-        ) : null}
-      </div>
-      {trace?.substitutions?.length ? (
-        <p className="text-[10px] text-status-amber">{trace.substitutions.join(" · ")}</p>
+      ) : null}
+      {isBrain && confidence != null ? (
+        <span className="type-micro text-text-muted">{(confidence * 100).toFixed(0)}%</span>
+      ) : mode === "draft+finalize" && draft && finalP ? (
+        <span className="type-micro text-text-muted">
+          {draft} → {finalP}
+        </span>
       ) : null}
     </div>
   );
@@ -70,6 +75,12 @@ export function AiTraceExpander({ trace }: { trace?: AITrace | null }) {
             <dd>
               {trace.recommendedLabel} — {trace.recommendedReason}
             </dd>
+          </div>
+        ) : null}
+        {trace.brainConfidence != null ? (
+          <div>
+            <dt className="text-text-muted">Brain confidence</dt>
+            <dd>{(trace.brainConfidence * 100).toFixed(1)}%</dd>
           </div>
         ) : null}
         {trace.forcedProvider ? (

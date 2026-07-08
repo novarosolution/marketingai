@@ -13,24 +13,28 @@ import {
 import {
   CHART_HEX,
   chartMargin,
-  chartTooltipStyle,
-  chartLegendStyle,
-  chartAxisTick,
+  getChartLegendStyle,
+  getChartAxisTick,
 } from "./chart-theme";
+import { RichChartTooltip } from "./chart-tooltip";
 import { ChartReveal } from "@/components/ui/motion";
-import { formatShortDate } from "@/lib/format";
+import { formatShortDate, formatCompactNumber } from "@/lib/format";
+import { useReducedMotion } from "@/hooks/use-reduced-motion";
 
 export interface LineSeries {
   key: string;
   name: string;
   color: string;
   data: { date: string; value: number }[];
+  dashed?: boolean;
 }
 
 interface LineChartProps {
   series: LineSeries[];
   height?: number;
   valueFormatter?: (v: number) => string;
+  showLegend?: boolean;
+  compactAxis?: boolean;
 }
 
 function mergeSeries(series: LineSeries[]) {
@@ -51,8 +55,17 @@ export function LineChart({
   series,
   height = 280,
   valueFormatter = (v) => v.toLocaleString("en-IN"),
+  showLegend,
+  compactAxis = true,
 }: LineChartProps) {
+  const reducedMotion = useReducedMotion();
   const data = mergeSeries(series);
+  const legend = showLegend ?? series.length > 1;
+  const axisTick = getChartAxisTick();
+  const legendStyle = getChartLegendStyle();
+  const axisFormatter = compactAxis
+    ? (v: number) => formatCompactNumber(v)
+    : valueFormatter;
 
   return (
     <ChartReveal>
@@ -60,33 +73,32 @@ export function LineChart({
         <RechartsLine data={data} margin={chartMargin}>
           <CartesianGrid
             stroke={CHART_HEX.grid}
-            strokeDasharray="3 3"
+            strokeDasharray="2 6"
             vertical={false}
           />
           <XAxis
             dataKey="date"
-            tick={chartAxisTick}
+            tick={axisTick}
             tickFormatter={formatShortDate}
             axisLine={false}
             tickLine={false}
+            minTickGap={24}
           />
           <YAxis
-            tick={chartAxisTick}
+            tick={axisTick}
             axisLine={false}
             tickLine={false}
-            tickFormatter={valueFormatter}
-            width={56}
+            tickFormatter={axisFormatter}
+            width={52}
           />
           <Tooltip
-            contentStyle={chartTooltipStyle}
-            labelFormatter={(label) =>
-              typeof label === "string" ? formatShortDate(label) : String(label ?? "")
+            cursor={{ stroke: CHART_HEX.grid, strokeWidth: 1 }}
+            content={
+              <RichChartTooltip valueFormatter={valueFormatter} />
             }
-            formatter={(value) =>
-              value !== undefined ? valueFormatter(Number(value)) : ""
-            }
+            wrapperStyle={{ outline: "none", zIndex: 20 }}
           />
-          <Legend wrapperStyle={chartLegendStyle} />
+          {legend && <Legend wrapperStyle={legendStyle} />}
           {series.map((s) => (
             <Line
               key={s.key}
@@ -94,10 +106,11 @@ export function LineChart({
               dataKey={s.key}
               name={s.name}
               stroke={s.color}
-              strokeWidth={2}
+              strokeWidth={s.dashed ? 1.5 : 2}
+              strokeDasharray={s.dashed ? "4 4" : undefined}
               dot={false}
-              activeDot={{ r: 4, fill: s.color, strokeWidth: 0 }}
-              animationDuration={600}
+              activeDot={{ r: 5, fill: s.color, strokeWidth: 0 }}
+              animationDuration={reducedMotion ? 0 : 450}
               animationEasing="ease-out"
             />
           ))}

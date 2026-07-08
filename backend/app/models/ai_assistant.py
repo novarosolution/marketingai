@@ -58,6 +58,7 @@ class BriefingRead(MongoModel):
     plan_b: BriefingPlanB | None = Field(default=None, alias="planB")
     insight_ids: list[str] = Field(default_factory=list, alias="insightIds")
     proposal_ids: list[str] = Field(default_factory=list, alias="proposalIds")
+    context_used: dict | None = Field(default=None, alias="contextUsed")
     created_at: datetime = Field(alias="createdAt", default_factory=utc_now)
 
 

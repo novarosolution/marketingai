@@ -67,7 +67,7 @@ function ClientCard({
       >
         <div className="flex items-start justify-between gap-2">
           <div>
-            <h3 className="font-heading text-lg font-semibold text-text-primary">{client.name}</h3>
+            <h3 className="type-h3 text-text-primary">{client.name}</h3>
             <p className="mt-0.5 text-sm text-text-muted">
               {client.industry} · {client.type}
             </p>

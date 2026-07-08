@@ -21,9 +21,10 @@ import type {
 import { formatShortDate } from "@/lib/format";
 import { GrowPageShell } from "@/components/grow/grow-page-shell";
 import { Panel } from "@/components/ui/panel";
+import { AiFeedbackBar } from "@/components/ai/ai-feedback-bar";
 import { ContextUsedExpander } from "@/components/ai/context-used-expander";
 import { Btn } from "@/components/ui/btn";
-import { EmptyState } from "@/components/ui/empty-state";
+import { ModuleEmptyState } from "@/components/onboarding/module-empty-state";
 import { PanelSkeleton } from "@/components/ui/skeleton";
 import { QueryError } from "@/components/ui/query-error";
 import { ListToolbar } from "@/components/ui/list-toolbar";
@@ -153,6 +154,7 @@ export function FormsPage() {
   const [consentText, setConsentText] = useState("");
   const [exitEnabled, setExitEnabled] = useState(false);
   const [aiContextUsed, setAiContextUsed] = useState<ContextUsedSummary | null>(null);
+  const [lastFormAiOutput, setLastFormAiOutput] = useState("");
   const [tab, setTab] = useState<FormTab>("builder");
   const [search, setSearch] = useState("");
   const [subPage, setSubPage] = useState(1);
@@ -264,6 +266,14 @@ export function FormsPage() {
       );
       if (data.consentText) setConsentText(data.consentText);
       setAiContextUsed(data.contextUsed ?? null);
+      setLastFormAiOutput(
+        [
+          data.consentText,
+          ...Object.entries(data.fieldPlaceholders || {}).map(([k, v]) => `${k}: ${v}`),
+        ]
+          .filter(Boolean)
+          .join("\n")
+      );
       toast("AI copy applied", "success");
     },
     onError: (e) => toast(getErrorMessage(e), "error"),
@@ -391,15 +401,17 @@ export function FormsPage() {
 
       <Panel title={selected?.name ?? "Forms"} subtitle="Drag fields · DPDP consent · embed anywhere">
         <ContextUsedExpander contextUsed={aiContextUsed} className="mb-4" />
+        {lastFormAiOutput && (
+          <AiFeedbackBar content={lastFormAiOutput} feature="generic" clientId={clientId} className="mb-4" />
+        )}
         {isLoading ? (
           <PanelSkeleton />
         ) : isError ? (
           <QueryError onRetry={() => refetch()} />
         ) : !forms?.length ? (
-          <EmptyState
-            title="No forms yet"
-            description="Create a lead capture form for this client."
-            action={canWrite ? <Btn onClick={() => createMutation.mutate()}>Create form</Btn> : undefined}
+          <ModuleEmptyState
+            preset="forms-empty"
+            action={canWrite ? <Btn variant="primary" onClick={() => createMutation.mutate()}>Create form</Btn> : undefined}
           />
         ) : (
           <>

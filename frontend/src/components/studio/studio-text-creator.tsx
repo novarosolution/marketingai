@@ -207,6 +207,8 @@ export function StudioTextCreator({ clientId, initialDraft, onDraftConsumed }: P
           model={meta.model}
           aiTrace={aiTrace || meta.aiTrace}
           contextUsed={meta.contextUsed}
+          feature={kind}
+          prompt={topic}
           onOutputChange={setOutput}
           onRegenerate={() => generate.mutate()}
           regenerating={generate.isPending}

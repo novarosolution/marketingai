@@ -23,7 +23,8 @@ import { EngagePageShell } from "@/components/engage/engage-page-shell";
 import { Panel } from "@/components/ui/panel";
 import { Btn } from "@/components/ui/btn";
 import { Badge } from "@/components/ui/badge";
-import { EmptyState } from "@/components/ui/empty-state";
+import { AiFeedbackBar } from "@/components/ai/ai-feedback-bar";
+import { ModuleEmptyState } from "@/components/onboarding/module-empty-state";
 import { PanelSkeleton } from "@/components/ui/skeleton";
 import { QueryError } from "@/components/ui/query-error";
 import { ListToolbar } from "@/components/ui/list-toolbar";
@@ -697,13 +698,31 @@ export function WorkflowsPage() {
     >
     <div className="grid gap-4 xl:grid-cols-[240px_1fr_320px]">
       <Panel className="max-h-[80vh] overflow-y-auto p-3">
-        <h2 className="mb-3 font-heading text-sm font-semibold">Workflows</h2>
+        <h2 className="mb-3 type-label text-text-primary">Workflows</h2>
         {isLoading ? (
           <PanelSkeleton rows={5} />
         ) : isError ? (
           <QueryError onRetry={() => refetch()} />
         ) : !filteredWorkflows.length ? (
-          <EmptyState title="No workflows" description="Create your first automation." />
+          <ModuleEmptyState
+            preset="workflows-empty"
+            action={
+              <Btn
+                variant="primary"
+                data-testid="new-workflow-btn"
+                onClick={() => {
+                  setSelectedId(null);
+                  setName("New workflow");
+                  setActive(false);
+                  setTrigger({ type: "new_contact", config: {} });
+                  setSteps([]);
+                  setAiRationale("");
+                }}
+              >
+                Create workflow
+              </Btn>
+            }
+          />
         ) : (
           <ul className="space-y-1">
             {filteredWorkflows.map((w) => (
@@ -820,7 +839,16 @@ export function WorkflowsPage() {
             {aiBuildMutation.isPending ? "Building…" : "Build an automation"}
           </Btn>
           {aiRationale && (
-            <p className="mt-2 text-xs text-text-muted">{aiRationale}</p>
+            <>
+              <p className="mt-2 text-xs text-text-muted">{aiRationale}</p>
+              <AiFeedbackBar
+                className="mt-2"
+                content={`${name}\n${aiRationale}\nSteps: ${steps.length}`}
+                feature="workflow_build"
+                prompt={aiGoal}
+                clientId={clientId}
+              />
+            </>
           )}
         </Panel>
 

@@ -34,6 +34,7 @@ class HuggingFaceProvider(ImageProvider):
         *,
         width: int = 1024,
         height: int = 1024,
+        **kwargs: object,
     ) -> ImageGenerateResult:
         if not self.is_available():
             raise AIServiceError("Hugging Face not configured (set HF_TOKEN)", status_code=503)

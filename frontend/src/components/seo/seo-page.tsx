@@ -16,6 +16,7 @@ import type {
   SuggestKeywordsResponse,
 } from "@/lib/types";
 import { Panel } from "@/components/ui/panel";
+import { AiFeedbackBar } from "@/components/ai/ai-feedback-bar";
 import { ContextUsedExpander } from "@/components/ai/context-used-expander";
 import { Btn } from "@/components/ui/btn";
 import { EmptyState } from "@/components/ui/empty-state";
@@ -385,6 +386,10 @@ export function SeoPage() {
                     title="Rank history"
                     subtitle={keywords.find((k) => k._id === expandedKw)!.keyword}
                     className="mt-4"
+                    exportFilename={`rank-${expandedKw}`}
+                    exportData={(
+                      keywords.find((k) => k._id === expandedKw)!.history || []
+                    ).map((h) => ({ label: h.date, value: h.rank }))}
                   >
                     <LazyLineChart
                       series={[
@@ -559,6 +564,15 @@ export function SeoPage() {
                 {writeGbpPost.isPending ? "Writing…" : "Write with AI"}
               </Btn>
               <ContextUsedExpander contextUsed={aiContextUsed} />
+              {postSummary.trim() && (
+                <AiFeedbackBar
+                  className="mt-2"
+                  content={postSummary}
+                  feature="seo"
+                  prompt={gbpTopic}
+                  clientId={clientId}
+                />
+              )}
             </div>
             <textarea
               value={postSummary}

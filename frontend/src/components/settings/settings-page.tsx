@@ -15,23 +15,31 @@ import type {
   AISettings,
   AIUsageSummary,
   AuditLogEntry,
+  BrainStats,
+  BrainAcceptanceRate,
   IntegrationHubItem,
-  NotificationPrefs,
   Paginated,
   User,
   CascadeMode,
+  AITonePreset,
 } from "@/lib/types";
 import { Panel } from "@/components/ui/panel";
 import { Btn } from "@/components/ui/btn";
 import { cn } from "@/lib/cn";
 import { EmptyState } from "@/components/ui/empty-state";
+import { ModuleEmptyState } from "@/components/onboarding/module-empty-state";
 import { QueryError } from "@/components/ui/query-error";
 import { ListToolbar } from "@/components/ui/list-toolbar";
 import { RunPageShell } from "@/components/run/run-page-shell";
 import { useConfirm } from "@/components/ui/modal";
 import { BrandingSettingsPanel } from "@/components/settings/branding-settings-panel";
+import { AppearanceSettingsPanel } from "@/components/settings/appearance-settings-panel";
+import { NotificationsSettingsPanel } from "@/components/settings/notifications-settings-panel";
+import { AiPromptSettingsPanel } from "@/components/settings/ai-prompt-settings-panel";
+import { AiGuardrailsSettingsPanel } from "@/components/settings/ai-guardrails-settings-panel";
 
 const TABS = [
+  { id: "appearance", label: "Appearance" },
   { id: "integrations", label: "Integrations" },
   { id: "branding", label: "Branding" },
   { id: "ai", label: "AI models" },
@@ -74,7 +82,7 @@ const MODE_COLOR: Record<CascadeMode, string> = {
 
 export function SettingsPage() {
   const searchParams = useSearchParams();
-  const initialTab = (searchParams.get("tab") as TabId) || "integrations";
+  const initialTab = (searchParams.get("tab") as TabId) || "appearance";
   const [tab, setTab] = useState<TabId>(initialTab);
   const [integrationSearch, setIntegrationSearch] = useState("");
   const { clientId } = useClient();
@@ -174,6 +182,8 @@ export function SettingsPage() {
       }
     >
 
+      {tab === "appearance" && <AppearanceSettingsPanel />}
+
       {tab === "integrations" && (
         <Panel title="Integrations hub" subtitle="Connect platforms — tokens stored encrypted server-side">
           {!clientId && (
@@ -189,7 +199,7 @@ export function SettingsPage() {
           {hubLoading ? (
             <p className="text-sm text-text-muted">Loading…</p>
           ) : !hubLoading && !hub?.length ? (
-            <EmptyState title="No integrations" description="Connect a provider to get started." />
+            <ModuleEmptyState preset="integrations-empty" />
           ) : !filteredHub?.length ? (
             <EmptyState title="No matches" description="Try a different search term." />
           ) : (
@@ -248,7 +258,7 @@ export function SettingsPage() {
         <EmptyState title="Founders only" description="Team management requires founder role." />
       )}
 
-      {tab === "notifications" && <NotificationsPanel />}
+      {tab === "notifications" && <NotificationsSettingsPanel />}
 
       {tab === "api-keys" && isFounder && <ApiKeysPanel />}
       {tab === "api-keys" && !isFounder && (
@@ -374,61 +384,6 @@ function TeamPanel() {
   );
 }
 
-function NotificationsPanel() {
-  const { toast } = useToast();
-  const { data, isLoading } = useQuery({
-    queryKey: ["notification-prefs"],
-    queryFn: async () => {
-      const { data } = await api.get<NotificationPrefs>("/settings/notifications");
-      return data;
-    },
-  });
-  const [prefs, setPrefs] = useState<NotificationPrefs | null>(null);
-
-  useEffect(() => {
-    if (data) setPrefs(data);
-  }, [data]);
-
-  const save = useMutation({
-    mutationFn: async () => {
-      await api.put("/settings/notifications", prefs);
-    },
-    onSuccess: () => toast("Preferences saved", "success"),
-    onError: (e) => toast(getErrorMessage(e), "error"),
-  });
-
-  if (isLoading || !prefs) return <p className="text-sm text-text-muted">Loading…</p>;
-
-  const toggles: { key: keyof NotificationPrefs; label: string }[] = [
-    { key: "emailMentions", label: "Email on @mentions" },
-    { key: "emailTasks", label: "Email on task assignments" },
-    { key: "emailBriefing", label: "Email daily AI briefing" },
-    { key: "emailApprovals", label: "Email on approval requests" },
-    { key: "inAppAll", label: "In-app notifications" },
-    { key: "digestDaily", label: "Daily digest email" },
-  ];
-
-  return (
-    <Panel title="Notification preferences">
-      <ul className="space-y-3">
-        {toggles.map(({ key, label }) => (
-          <li key={key} className="flex items-center justify-between text-sm">
-            <span>{label}</span>
-            <input
-              type="checkbox"
-              checked={!!prefs[key]}
-              onChange={(e) => setPrefs({ ...prefs, [key]: e.target.checked })}
-            />
-          </li>
-        ))}
-      </ul>
-      <Btn className="mt-4" onClick={() => save.mutate()} disabled={save.isPending}>
-        Save preferences
-      </Btn>
-    </Panel>
-  );
-}
-
 function ApiKeysPanel() {
   const { toast } = useToast();
   const queryClient = useQueryClient();
@@ -508,6 +463,7 @@ function AISettingsPanel() {
   const queryClient = useQueryClient();
   const [budget, setBudget] = useState<number | null>(null);
   const [threshold, setThreshold] = useState<number | null>(null);
+  const [aiTone, setAiTone] = useState<AITonePreset>("balanced");
   const [featureModes, setFeatureModes] = useState<Record<string, CascadeMode>>({});
   const [demo, setDemo] = useState<AIDemoResult | null>(null);
 
@@ -535,6 +491,22 @@ function AISettingsPanel() {
     },
   });
 
+  const { data: brainStats } = useQuery({
+    queryKey: ["brain-stats"],
+    queryFn: async () => {
+      const { data } = await api.get<BrainStats>("/brain/stats");
+      return data;
+    },
+  });
+
+  const { data: acceptanceRates } = useQuery({
+    queryKey: ["brain-acceptance-rates"],
+    queryFn: async () => {
+      const { data } = await api.get<{ items: BrainAcceptanceRate[] }>("/brain/acceptance-rates");
+      return data.items;
+    },
+  });
+
   const { data: providers } = useQuery({
     queryKey: ["ai-providers"],
     queryFn: async () => {
@@ -547,6 +519,7 @@ function AISettingsPanel() {
     if (settings) {
       setBudget(settings.monthlyClaudeTokenBudget);
       setThreshold(settings.budgetPrefersFreeThresholdPct);
+      setAiTone(settings.aiTone ?? "balanced");
       setFeatureModes(settings.featureModes || {});
     }
   }, [settings]);
@@ -567,6 +540,7 @@ function AISettingsPanel() {
       await api.put("/settings/ai", {
         monthlyClaudeTokenBudget: budget,
         budgetPrefersFreeThresholdPct: threshold,
+        aiTone,
       });
     },
     onSuccess: () => {
@@ -638,6 +612,23 @@ function AISettingsPanel() {
               className="w-full rounded-card border border-border-hairline bg-navy-deep/60 px-3 py-2"
             />
           </label>
+          <label className="text-sm space-y-1 sm:col-span-2">
+            <span className="text-text-muted">Novaro AI tone (how the assistant talks to you)</span>
+            <select
+              value={aiTone}
+              onChange={(e) => setAiTone(e.target.value as AITonePreset)}
+              className="w-full rounded-card border border-border-hairline bg-navy-deep/60 px-3 py-2"
+              data-testid="ai-tone-select"
+            >
+              <option value="balanced">Balanced — confident and clear</option>
+              <option value="sharp">Sharp — direct and terse</option>
+              <option value="warm">Warm — encouraging and collaborative</option>
+              <option value="formal">Formal — polished professional</option>
+            </select>
+            <p className="text-xs text-text-muted mt-1">
+              Client-facing copy still uses each client&apos;s brand voice — this setting only shapes how Novaro AI speaks to your team.
+            </p>
+          </label>
         </div>
         <Btn onClick={() => save.mutate()} disabled={save.isPending}>
           Save budget settings
@@ -675,6 +666,56 @@ function AISettingsPanel() {
           </table>
         )}
       </Panel>
+
+      {brainStats && (
+        <Panel
+          title="Novaro Brain"
+          subtitle="Answers from stored knowledge — reduces external AI calls over time"
+        >
+          <div className="grid gap-3 sm:grid-cols-3 text-sm mb-3">
+            <div>
+              <p className="text-text-muted text-xs">Answered by Brain</p>
+              <p className="font-medium text-status-green">{brainStats.brainPct.toFixed(1)}%</p>
+            </div>
+            <div>
+              <p className="text-text-muted text-xs">External calls saved</p>
+              <p className="font-medium">{brainStats.externalCallsSaved}</p>
+            </div>
+            <div>
+              <p className="text-text-muted text-xs">Knowledge entries</p>
+              <p className="font-medium">{brainStats.knowledgeEntries}</p>
+            </div>
+          </div>
+          {(brainStats.avgAcceptanceRate != null || (acceptanceRates?.length ?? 0) > 0) && (
+            <div className="mb-3 rounded-card border border-border-hairline bg-navy-deep/40 p-3 text-xs">
+              <p className="font-medium text-text-secondary mb-2">Feedback loop · Auto routing</p>
+              {brainStats.avgAcceptanceRate != null && (
+                <p className="text-text-muted mb-2">
+                  Team acceptance: {brainStats.avgAcceptanceRate.toFixed(1)}%
+                  {brainStats.feedbackCount != null ? ` · ${brainStats.feedbackCount} signals` : ""}
+                </p>
+              )}
+              {acceptanceRates && acceptanceRates.length > 0 && (
+                <ul className="space-y-1">
+                  {acceptanceRates.slice(0, 5).map((r) => (
+                    <li key={`${r.feature}-${r.provider}`} className="flex justify-between gap-2">
+                      <span className="text-text-secondary truncate">{r.feature} · {r.provider}</span>
+                      <span className="text-status-green">{(r.acceptanceRate * 100).toFixed(0)}%</span>
+                    </li>
+                  ))}
+                </ul>
+              )}
+            </div>
+          )}
+          <a href="/brain" className="text-xs text-accent-cyan hover:underline">
+            Open Brain admin →
+          </a>
+        </Panel>
+      )}
+
+      <AiPromptSettingsPanel />
+
+      <AiGuardrailsSettingsPanel />
 
       {usage && (
         <Panel title={`Usage — ${usage.month}`} subtitle="Token/credit tracking for cost savings">

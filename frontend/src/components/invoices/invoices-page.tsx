@@ -16,9 +16,9 @@ import type {
 import { Panel } from "@/components/ui/panel";
 import { Btn } from "@/components/ui/btn";
 import { EmptyState } from "@/components/ui/empty-state";
-import { QueryError } from "@/components/ui/query-error";
+import { AsyncContent } from "@/components/ui/loading-state";
+import { InvoiceStatusBadge } from "@/components/ui/status-badge";
 import { Table } from "@/components/ui/table";
-import { Badge } from "@/components/ui/badge";
 import { RunPageShell } from "@/components/run/run-page-shell";
 import { useConfirm } from "@/components/ui/modal";
 import { PanelSkeleton } from "@/components/ui/skeleton";
@@ -540,6 +540,7 @@ export function InvoicesPage() {
                 saveInvoice.isPending ||
                 saveEstimate.isPending
               }
+              loading={saveInvoice.isPending || saveEstimate.isPending}
               onClick={() =>
                 editing === "invoice" ? saveInvoice.mutate() : saveEstimate.mutate()
               }
@@ -551,16 +552,18 @@ export function InvoicesPage() {
       )}
 
       {tab === "Invoices" && !editing && (
-        <>
-          {invoicesLoading ? (
-            <PanelSkeleton />
-          ) : invoicesError ? (
-            <QueryError onRetry={() => refetchInvoices()} />
-          ) : !invoices?.length ? (
-            <EmptyState title="No invoices" description="Create your first invoice with GST." />
-          ) : (
+        <AsyncContent
+          isLoading={invoicesLoading}
+          isError={!!invoicesError}
+          onRetry={() => refetchInvoices()}
+          skeletonRows={5}
+          isEmpty={!invoices?.length}
+          empty={
+            <EmptyState title="No invoices" description="Create your first invoice with GST." icon="chart" />
+          }
+        >
             <Table
-              data={invoices}
+              data={invoices ?? []}
               keyFn={(inv) => inv._id}
               stickyHeader
               columns={[
@@ -575,21 +578,7 @@ export function InvoicesPage() {
                 {
                   key: "status",
                   header: "Status",
-                  render: (inv) => (
-                    <Badge
-                      variant={
-                        inv.status === "paid"
-                          ? "success"
-                          : inv.status === "overdue"
-                            ? "danger"
-                            : inv.status === "sent"
-                              ? "info"
-                              : "muted"
-                      }
-                    >
-                      {inv.status}
-                    </Badge>
-                  ),
+                  render: (inv) => <InvoiceStatusBadge status={inv.status} />,
                 },
                 {
                   key: "actions",
@@ -606,7 +595,13 @@ export function InvoicesPage() {
                         Send
                       </Btn>
                       {!inv.paymentLink && inv.status !== "paid" && (
-                        <Btn variant="ghost" className="text-xs" onClick={() => createPaymentLink.mutate(inv._id)}>
+                        <Btn
+                          variant="ghost"
+                          className="text-xs"
+                          loading={createPaymentLink.isPending && createPaymentLink.variables === inv._id}
+                          disabled={createPaymentLink.isPending}
+                          onClick={() => createPaymentLink.mutate(inv._id)}
+                        >
                           Pay link
                         </Btn>
                       )}
@@ -616,7 +611,13 @@ export function InvoicesPage() {
                         </a>
                       )}
                       {inv.status !== "paid" && (
-                        <Btn variant="ghost" className="text-xs" onClick={() => handleMarkPaid(inv)}>
+                        <Btn
+                          variant="ghost"
+                          className="text-xs"
+                          loading={markPaid.isPending && markPaid.variables === inv._id}
+                          disabled={markPaid.isPending}
+                          onClick={() => handleMarkPaid(inv)}
+                        >
                           Mark paid
                         </Btn>
                       )}
@@ -625,8 +626,7 @@ export function InvoicesPage() {
                 },
               ]}
             />
-          )}
-        </>
+        </AsyncContent>
       )}
 
       {tab === "Estimates" && !editing && (

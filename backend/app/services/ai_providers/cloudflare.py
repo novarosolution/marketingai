@@ -21,6 +21,7 @@ class CloudflareProvider(ImageProvider):
         *,
         width: int = 1024,
         height: int = 1024,
+        **kwargs: object,
     ) -> ImageGenerateResult:
         if not self.is_available():
             raise AIServiceError("Cloudflare AI not configured", status_code=503)

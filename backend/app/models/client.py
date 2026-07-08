@@ -4,6 +4,7 @@ from typing import Literal
 from pydantic import EmailStr, Field
 
 from app.models.common import MongoModel, ObjectIdStr, utc_now
+from app.models.brand_profile import BrandProfile, BrandProfileUpdate
 from app.models.portal import PortalSettingsUpdate
 
 ClientType = Literal["service", "product"]
@@ -23,6 +24,7 @@ class ClientBase(MongoModel):
     status: ClientStatus = "active"
     contact: Contact
     brand_notes: str = Field(default="", alias="brandNotes")
+    brand_profile: BrandProfile = Field(default_factory=BrandProfile, alias="brandProfile")
     sub_account_id: str | None = Field(default=None, alias="subAccountId")
     team_id: str | None = Field(default=None, alias="teamId")
 
@@ -38,6 +40,7 @@ class ClientUpdate(MongoModel):
     status: ClientStatus | None = None
     contact: Contact | None = None
     brand_notes: str | None = Field(default=None, alias="brandNotes")
+    brand_profile: BrandProfileUpdate | None = Field(default=None, alias="brandProfile")
     portal_settings: PortalSettingsUpdate | None = Field(default=None, alias="portalSettings")
 
 

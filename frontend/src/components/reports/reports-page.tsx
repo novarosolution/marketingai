@@ -330,7 +330,10 @@ export function ReportsPage() {
           </Btn>
           {summary && (
             <div className="mt-6 space-y-4 text-sm" data-testid="reports-ai-result">
-              <AiResultMeta modelProvider="AI" />
+              <AiResultMeta
+                modelProvider="AI"
+                feedback={{ content: summary.summary, feature: "reports", prompt: "Monthly executive summary", clientId }}
+              />
               <p className="whitespace-pre-wrap">{summary.summary}</p>
               {summary.highlights.length > 0 && (
                 <div>

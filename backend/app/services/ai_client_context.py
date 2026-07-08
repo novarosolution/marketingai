@@ -8,34 +8,28 @@ from typing import Any
 from motor.motor_asyncio import AsyncIOMotorDatabase
 
 from app.models.ai import ContextUsedSummary
+from app.models.ai_guardrails import GuardrailReport
+from app.services.ai_persona import CLIENT_AWARE_RULES, build_feature_system
 from app.services.context import get_client_context, get_client_doc
 from app.utils.crud import parse_object_id
 
-CLIENT_AWARE_RULES = """
-CLIENT-AWARE OUTPUT RULES (mandatory when a client knowledge base is attached):
-1. Match the client's brand tone exactly. Obey do-say and don't-say word lists strictly.
-2. Reference the client's real services/offerings, target personas, and USPs by name — never generic marketing filler.
-3. Use ₹, WhatsApp, Instagram Reels, Google Business Profile, and India-local context when relevant.
-4. You PROPOSE drafts and recommendations only. Never claim you sent messages, published posts, or spent ad budget. All sends and spend require human approval via ai_proposals.
-"""
+# Re-export for backward compatibility
+__all__ = ["CLIENT_AWARE_RULES", "ClientAIPackage", "build_client_system", "prepare_client_ai"]
 
-ROLE_STRATEGIST = (
-    "You are Novaro Strategist, the in-house AI marketing strategist for Novaro Solution, "
-    "an IT & digital marketing agency in Gujarat, India."
-)
-ROLE_CRM = "You are Novaro CRM assistant for a Gujarat digital marketing agency."
-ROLE_COPY = "You are Novaro copywriter for a Gujarat digital marketing agency."
-ROLE_EMAIL = "You are Novaro email strategist."
-ROLE_SOCIAL = "You are Novaro social media strategist for Indian SMB clients."
-ROLE_SOCIAL_COMMUNITY = "You are Novaro social community manager."
-ROLE_STUDIO = "You are Novaro content studio copywriter."
-ROLE_STUDIO_ADS = "You are Novaro performance ads copywriter."
-ROLE_STUDIO_BLOG = "You are Novaro content strategist."
-ROLE_STUDIO_REPURPOSE = "You are Novaro repurposing editor."
-ROLE_SEO = "You are Novaro SEO strategist for Gujarat SMB clients."
-ROLE_GBP = "You are Novaro local SEO copywriter."
-ROLE_ADS = "You are Novaro paid media optimizer for Indian SMB clients."
-ROLE_BRIEFING = "You are Novaro daily marketing briefing generator for agency teams."
+ROLE_STRATEGIST = "Marketing strategy and channel planning."
+ROLE_CRM = "CRM pipeline, deals, and contact insights."
+ROLE_COPY = "On-brand marketing copy for client deliverables."
+ROLE_EMAIL = "Email campaigns and conversion copy."
+ROLE_SOCIAL = "Social content planning for Indian SMB clients."
+ROLE_SOCIAL_COMMUNITY = "Community replies and engagement."
+ROLE_STUDIO = "Studio content generation (captions, ads, blogs)."
+ROLE_STUDIO_ADS = "Performance ad copy."
+ROLE_STUDIO_BLOG = "Blog and long-form content."
+ROLE_STUDIO_REPURPOSE = "Repurposing long-form into channel snippets."
+ROLE_SEO = "Local SEO for Gujarat SMB clients."
+ROLE_GBP = "Google Business Profile posts."
+ROLE_ADS = "Paid media optimization."
+ROLE_BRIEFING = "Daily agency briefing."
 
 
 @dataclass
@@ -92,11 +86,14 @@ def extract_context_used(client: dict[str, Any], *, assets: list[dict] | None = 
     )
 
 
-def build_client_system(role: str, pkg: ClientAIPackage) -> str:
-    parts = [role.strip(), CLIENT_AWARE_RULES.strip()]
-    if pkg.knowledge_base.strip():
-        parts.append(f"--- CLIENT KNOWLEDGE BASE ---\n{pkg.knowledge_base.strip()}")
-    return "\n\n".join(parts)
+def build_client_system(
+    role: str,
+    pkg: ClientAIPackage,
+    *,
+    tone: str = "balanced",
+    feature: str = "generic",
+) -> str:
+    return build_feature_system(feature, role, tone=tone, pkg=pkg if pkg.client_id else None)
 
 
 async def prepare_client_ai(
@@ -141,11 +138,29 @@ async def client_aware_json(
     max_tokens: int = 1500,
     feature: str = "generic",
     user: dict | None = None,
-) -> tuple[Any, ContextUsedSummary | None]:
+) -> tuple[Any, ContextUsedSummary | None, GuardrailReport | None]:
     from app.services.ai_generator import generate_json
+    from app.services.ai_guardrails.checks import content_type_for_feature
+    from app.services.ai_guardrails.runner import run_guardrails_on_output
+    from app.services.ai_settings_service import get_team_ai_settings
+    import json
 
     pkg = await prepare_client_ai(db, client_id)
-    system = build_client_system(role, pkg)
+    tone = "balanced"
+    if user and user.get("teamId"):
+        tone = (await get_team_ai_settings(db, user["teamId"])).ai_tone
+    system = build_client_system(role, pkg, tone=tone, feature=feature)
+    if user and db and user.get("teamId") and user.get("_id"):
+        from app.services.memory.context import enrich_system_with_memory
+
+        system, _ = await enrich_system_with_memory(
+            db,
+            system,
+            team_id=user["teamId"],
+            user_id=user["_id"],
+            query=user_prompt[:500],
+            client_id=client_id,
+        )
     team_id = user.get("teamId") if user else None
     user_id = user.get("_id") if user else None
     data = await generate_json(
@@ -158,7 +173,19 @@ async def client_aware_json(
         client_id=client_id,
         user_id=user_id,
     )
-    return data, pkg.context_used if pkg.client_id else None
+    guardrails = None
+    if db and team_id:
+        text_blob = json.dumps(data, default=str) if data is not None else ""
+        guardrails = await run_guardrails_on_output(
+            db,
+            team_id=team_id,
+            feature=feature,
+            output_text=text_blob,
+            client_id=client_id,
+            context_used=pkg.context_used if pkg.client_id else None,
+            content_type=content_type_for_feature(feature),
+        )
+    return data, pkg.context_used if pkg.client_id else None, guardrails
 
 
 async def client_aware_text(
@@ -170,11 +197,29 @@ async def client_aware_text(
     max_tokens: int = 1200,
     feature: str = "generic",
     user: dict | None = None,
-) -> tuple[str, ContextUsedSummary | None]:
+) -> tuple[str, ContextUsedSummary | None, GuardrailReport | None]:
     from app.services.ai_generator import generate_text
+    from app.services.ai_guardrails.runner import run_guardrails_on_output
+    from app.services.ai_guardrails.checks import content_type_for_feature
+
+    from app.services.ai_settings_service import get_team_ai_settings
 
     pkg = await prepare_client_ai(db, client_id)
-    system = build_client_system(role, pkg)
+    tone = "balanced"
+    if user and user.get("teamId"):
+        tone = (await get_team_ai_settings(db, user["teamId"])).ai_tone
+    system = build_client_system(role, pkg, tone=tone, feature=feature)
+    if user and db and user.get("teamId") and user.get("_id"):
+        from app.services.memory.context import enrich_system_with_memory
+
+        system, _ = await enrich_system_with_memory(
+            db,
+            system,
+            team_id=user["teamId"],
+            user_id=user["_id"],
+            query=user_prompt[:500],
+            client_id=client_id,
+        )
     team_id = user.get("teamId") if user else None
     user_id = user.get("_id") if user else None
     text = await generate_text(
@@ -187,4 +232,15 @@ async def client_aware_text(
         client_id=client_id,
         user_id=user_id,
     )
-    return text, pkg.context_used if pkg.client_id else None
+    guardrails = None
+    if db and team_id:
+        guardrails = await run_guardrails_on_output(
+            db,
+            team_id=team_id,
+            feature=feature,
+            output_text=text,
+            client_id=client_id,
+            context_used=pkg.context_used if pkg.client_id else None,
+            content_type=content_type_for_feature(feature),
+        )
+    return text, pkg.context_used if pkg.client_id else None, guardrails

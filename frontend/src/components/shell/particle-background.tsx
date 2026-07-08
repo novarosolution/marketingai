@@ -38,10 +38,10 @@ export function ParticleBackground({ className }: { className?: string }) {
     geometry.setAttribute("position", new THREE.BufferAttribute(positions, 3));
 
     const material = new THREE.PointsMaterial({
-      color: 0x2a6bff,
-      size: 0.3,
+      color: 0x8578f2,
+      size: 0.28,
       transparent: true,
-      opacity: 0.4,
+      opacity: 0.35,
     });
     const particles = new THREE.Points(geometry, material);
     scene.add(particles);
@@ -50,19 +50,19 @@ export function ParticleBackground({ className }: { className?: string }) {
     const linePositions = new Float32Array(PARTICLE_COUNT * PARTICLE_COUNT * 3);
     lineGeo.setAttribute("position", new THREE.BufferAttribute(linePositions, 3));
     const lineMat = new THREE.LineBasicMaterial({
-      color: 0x22d3ff,
+      color: 0x34d4f5,
       transparent: true,
-      opacity: 0.04,
+      opacity: 0.035,
     });
     const lines = new THREE.LineSegments(lineGeo, lineMat);
     scene.add(lines);
 
     const icoGeo = new THREE.IcosahedronGeometry(6, 0);
     const icoMat = new THREE.MeshBasicMaterial({
-      color: 0x22d3ff,
+      color: 0x34d4f5,
       wireframe: true,
       transparent: true,
-      opacity: 0.08,
+      opacity: 0.06,
     });
     const icosahedron = new THREE.Mesh(icoGeo, icoMat);
     icosahedron.position.set(22, -8, -10);

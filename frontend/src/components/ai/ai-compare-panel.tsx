@@ -5,6 +5,7 @@ import { api } from "@/lib/api";
 import { useToast, getErrorMessage } from "@/contexts/toast-context";
 import { Btn } from "@/components/ui/btn";
 import { Panel } from "@/components/ui/panel";
+import { AiFeedbackBar } from "@/components/ai/ai-feedback-bar";
 import { AiModelBadge } from "@/components/ai/ai-model-badge";
 import type { AICompareResult, AITrace } from "@/lib/types";
 import { cn } from "@/lib/cn";
@@ -71,7 +72,30 @@ export function AiComparePanel({ clientId, prompt, system, results, onPick, onMe
             </div>
             {r.ok ? (
               <>
+                <AiModelBadge
+                  trace={{
+                    mode: "compare",
+                    finalProvider: r.provider,
+                    finalModel: r.model,
+                    latencyMs: r.latencyMs,
+                  }}
+                  className="mb-2"
+                />
                 <p className="line-clamp-6 whitespace-pre-wrap text-xs">{r.output}</p>
+                <AiFeedbackBar
+                  className="mt-2"
+                  content={r.output}
+                  feature="studio"
+                  prompt={prompt}
+                  clientId={clientId}
+                  compact
+                  trace={{
+                    mode: "forced",
+                    finalProvider: r.provider,
+                    finalModel: r.model,
+                    latencyMs: r.latencyMs,
+                  }}
+                />
                 <Btn
                   variant="ghost"
                   size="sm"
@@ -110,6 +134,20 @@ export function AiComparePanel({ clientId, prompt, system, results, onPick, onMe
             }}
           />
           <p className="mt-2 whitespace-pre-wrap text-sm">{merge.data.output}</p>
+          <AiFeedbackBar
+            className="mt-2"
+            content={merge.data.output}
+            feature="studio"
+            prompt={prompt}
+            clientId={clientId}
+            trace={{
+              mode: "merged",
+              finalProvider: merge.data.mergedBy,
+              finalModel: merge.data.mergedModel,
+              latencyMs: merge.data.latencyMs,
+              ...merge.data.trace,
+            }}
+          />
         </Panel>
       )}
     </div>

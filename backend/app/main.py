@@ -1,12 +1,13 @@
 from contextlib import asynccontextmanager
 import logging
+from zoneinfo import ZoneInfo
 
 from apscheduler.schedulers.asyncio import AsyncIOScheduler
 from fastapi import FastAPI
 from fastapi.middleware.cors import CORSMiddleware
 
 from app.config import settings
-from app.db import close_db, connect_db, get_client
+from app.db import close_db, connect_db, get_client, ping_db
 from app.startup import log_integration_status
 from app.routers import (
     activities,
@@ -14,6 +15,7 @@ from app.routers import (
     analytics,
     auth,
     campaigns,
+    client_setup_wizard,
     clients,
     contacts,
     contact_fields,
@@ -31,13 +33,14 @@ from app.routers import (
     pipelines,
     public,
     reports,
+    search,
     segments,
     email_templates,
     email_campaigns,
     workflows,
     strategies,
 )
-from app.routers import social_accounts, social_posts, social_inbox, assets, brand_kits, seo, ads, dashboards, reviews, appointments, availability, invoices, estimates, portal, portal_auth, portal_team, sub_accounts, tasks, notifications, comments, approvals, team_feed, ai_assistant, ai_proposals, settings as settings_router, billing, audit_logs
+from app.routers import social_accounts, social_posts, social_inbox, assets, brand_kits, seo, ads, dashboards, reviews, appointments, availability, invoices, estimates, portal, portal_auth, portal_team, sub_accounts, tasks, notifications, comments, approvals, team_feed, ai_assistant, ai_proposals, growth_opportunities, readiness, settings as settings_router, billing, audit_logs, studio, ai_compare, brain, ai_prompts, predictions, ai_guardrails, strategist, memory, personal_chat, command_center, push
 from app.middleware.rate_limit import RateLimitMiddleware
 from app.services.sync import sync_all
 from app.services.ad_sync import sync_all_ads
@@ -49,6 +52,7 @@ from app.services.invoice_helpers import mark_overdue_invoices
 from app.services.workflow_engine import run_workflow_worker
 from app.services.social_publish import run_social_worker
 from app.services.ai_briefing import run_daily_briefings_for_all_clients
+from app.services.opportunity_engine import run_weekly_opportunity_scans
 from app.services.seo_rank_tracker import run_seo_rank_job
 
 logger = logging.getLogger(__name__)
@@ -136,11 +140,25 @@ async def _scheduled_invoices() -> None:
         logger.exception("Invoice overdue job failed")
 
 
+async def _scheduled_opportunity_scans() -> None:
+    try:
+        db = get_client().get_default_database()
+        result = await run_weekly_opportunity_scans(db)
+        if result.get("scanned"):
+            logger.info("Weekly opportunity scans: %s", result)
+    except Exception:
+        logger.exception("Weekly opportunity scan job failed")
+
+
 async def _scheduled_briefings() -> None:
     try:
         db = get_client().get_default_database()
         result = await run_daily_briefings_for_all_clients(db)
-        if result["generated"]:
+        from app.services.command_center.briefing import run_agency_briefings_for_team
+
+        agency = await run_agency_briefings_for_team(db)
+        result = {**result, **agency}
+        if result.get("generated") or result.get("agencyBriefings"):
             logger.info("Daily AI briefings: %s", result)
     except Exception:
         logger.exception("Daily briefing job failed")
@@ -156,10 +174,20 @@ async def _scheduled_seo() -> None:
         logger.exception("SEO rank job failed")
 
 
-@asynccontextmanager
-async def lifespan(_app: FastAPI):
-    log_integration_status()
-    await connect_db()
+async def _scheduled_prompt_auto_improve() -> None:
+    try:
+        db = get_client().get_default_database()
+        from app.services.ai_prompts import run_auto_improve_job
+
+        results = await run_auto_improve_job(db)
+        if results:
+            logger.info("Prompt auto-improve: %d proposals created", len(results))
+    except Exception:
+        logger.exception("Prompt auto-improve job failed")
+
+
+def _register_scheduler_jobs() -> None:
+    tz = ZoneInfo(settings.scheduler_timezone)
     scheduler.add_job(_scheduled_sync, "interval", minutes=30, id="metrics_sync")
     scheduler.add_job(_scheduled_workflows, "interval", minutes=1, id="workflow_worker")
     scheduler.add_job(_scheduled_social, "interval", minutes=1, id="social_worker")
@@ -169,10 +197,50 @@ async def lifespan(_app: FastAPI):
     scheduler.add_job(_scheduled_invoices, "interval", hours=6, id="invoice_overdue")
     scheduler.add_job(_scheduled_reviews, "interval", hours=6, id="review_sync")
     scheduler.add_job(_scheduled_seo, "interval", hours=24, id="seo_rank_job")
-    scheduler.add_job(_scheduled_briefings, "cron", hour=7, minute=0, id="daily_briefings")
-    scheduler.start()
+    scheduler.add_job(
+        _scheduled_briefings,
+        "cron",
+        hour=7,
+        minute=0,
+        id="daily_briefings",
+        timezone=tz,
+    )
+    scheduler.add_job(
+        _scheduled_opportunity_scans,
+        "cron",
+        day_of_week="mon",
+        hour=8,
+        minute=0,
+        id="weekly_opportunity_scans",
+        timezone=tz,
+    )
+    scheduler.add_job(
+        _scheduled_prompt_auto_improve,
+        "cron",
+        hour=3,
+        minute=30,
+        id="prompt_auto_improve",
+        timezone=tz,
+    )
+
+
+@asynccontextmanager
+async def lifespan(_app: FastAPI):
+    log_integration_status()
+    await connect_db()
+    if settings.scheduler_enabled:
+        _register_scheduler_jobs()
+        scheduler.start()
+        logger.info(
+            "Scheduler started (%d jobs, tz=%s)",
+            len(scheduler.get_jobs()),
+            settings.scheduler_timezone,
+        )
+    else:
+        logger.info("Scheduler disabled (SCHEDULER_ENABLED=false)")
     yield
-    scheduler.shutdown(wait=False)
+    if settings.scheduler_enabled:
+        scheduler.shutdown(wait=False)
     await close_db()
 
 
@@ -199,6 +267,7 @@ app.add_middleware(
 for router in (
     auth,
     clients,
+    client_setup_wizard,
     campaigns,
     content,
     metrics,
@@ -245,16 +314,53 @@ for router in (
     ai,
     ai_assistant,
     ai_proposals,
+    growth_opportunities,
+    readiness,
     settings_router,
     billing,
     audit_logs,
+    studio,
+    ai_compare,
+    brain,
+    ai_prompts,
+    predictions,
+    ai_guardrails,
+    strategist,
+    memory,
+    personal_chat,
+    command_center,
+    push,
     integrations,
     analytics,
     reports,
+    search,
 ):
     app.include_router(router.router, prefix="/api")
 
 
 @app.get("/health", tags=["system"])
 async def health() -> dict[str, str]:
-    return {"status": "ok"}
+    db_ok = await ping_db()
+    status = "ok" if db_ok else "degraded"
+    return {"status": status, "db": "ok" if db_ok else "error", "env": settings.env}
+
+
+@app.get("/health/integrations", tags=["system"])
+async def health_integrations() -> dict[str, str]:
+    """LIVE vs MOCK status for each external integration."""
+    return settings.integration_status()
+
+
+@app.get("/health/jobs", tags=["system"])
+async def health_jobs() -> dict:
+    """Confirm scheduled jobs are registered (scheduler leader only)."""
+    jobs = [
+        {"id": job.id, "next_run": job.next_run_time.isoformat() if job.next_run_time else None}
+        for job in scheduler.get_jobs()
+    ]
+    return {
+        "scheduler_enabled": settings.scheduler_enabled,
+        "scheduler_running": scheduler.running,
+        "job_count": len(jobs),
+        "jobs": jobs,
+    }

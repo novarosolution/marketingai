@@ -1,13 +1,15 @@
-"""Unified AI generation helpers — all feature generators route through ai_service."""
+"""Unified AI generation helpers — routes through multi-model cascade."""
 
 from __future__ import annotations
 
 from typing import Any
 
+from motor.motor_asyncio import AsyncIOMotorDatabase
+
+from app.services.ai_cascade import cascade_generate_json, cascade_generate_text
 from app.services.ai_service import (
     SYS,
     AIServiceError,
-    async_call_claude,
     extract_json,
 )
 
@@ -25,13 +27,23 @@ async def generate_text(
     *,
     system: str = SYS,
     max_tokens: int = 1200,
+    feature: str = "generic",
+    db: AsyncIOMotorDatabase | None = None,
+    team_id=None,
+    client_id: str | None = None,
+    user_id=None,
 ) -> str:
-    """Single-shot text generation via Claude."""
-    return await async_call_claude(
-        [{"role": "user", "content": prompt}],
+    text, _ = await cascade_generate_text(
+        db,
+        prompt,
         system=system,
         max_tokens=max_tokens,
+        feature=feature,
+        team_id=team_id,
+        client_id=client_id,
+        user_id=user_id,
     )
+    return text
 
 
 async def generate_json(
@@ -39,7 +51,20 @@ async def generate_json(
     *,
     system: str = SYS,
     max_tokens: int = 1500,
+    feature: str = "generic",
+    db: AsyncIOMotorDatabase | None = None,
+    team_id=None,
+    client_id: str | None = None,
+    user_id=None,
 ) -> Any:
-    """Generate and parse JSON from Claude."""
-    raw = await generate_text(prompt, system=system, max_tokens=max_tokens)
-    return extract_json(raw)
+    data, _ = await cascade_generate_json(
+        db,
+        prompt,
+        system=system,
+        max_tokens=max_tokens,
+        feature=feature,
+        team_id=team_id,
+        client_id=client_id,
+        user_id=user_id,
+    )
+    return data

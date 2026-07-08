@@ -1,5 +1,6 @@
 "use client";
 
+import Link from "next/link";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { api } from "@/lib/api";
@@ -20,9 +21,11 @@ import { EngagePageShell } from "@/components/engage/engage-page-shell";
 import { Panel } from "@/components/ui/panel";
 import { Btn } from "@/components/ui/btn";
 import { Badge } from "@/components/ui/badge";
+import { ModuleEmptyState } from "@/components/onboarding/module-empty-state";
 import { EmptyState } from "@/components/ui/empty-state";
-import { PanelSkeleton } from "@/components/ui/skeleton";
 import { QueryError } from "@/components/ui/query-error";
+import { PanelSkeleton } from "@/components/ui/skeleton";
+import { AiFeedbackBar } from "@/components/ai/ai-feedback-bar";
 import { ListToolbar } from "@/components/ui/list-toolbar";
 import { useConfirm, Modal } from "@/components/ui/modal";
 import { cn } from "@/lib/cn";
@@ -71,6 +74,7 @@ export function InboxPage() {
       return data;
     },
     enabled: !!clientId,
+    refetchInterval: 20_000,
   });
 
   const filteredThreads = useMemo(() => {
@@ -104,6 +108,7 @@ export function InboxPage() {
       return data.items;
     },
     enabled: !!clientId && !!selected,
+    refetchInterval: selected ? 15_000 : false,
   });
 
   const { data: segments } = useQuery({
@@ -316,7 +321,14 @@ export function InboxPage() {
           ) : threadsError ? (
             <QueryError onRetry={() => refetchThreads()} />
           ) : !filteredThreads.length ? (
-            <EmptyState title="No conversations" description="Inbound WhatsApp and SMS will appear here." />
+            <ModuleEmptyState
+              preset="inbox-empty"
+              action={
+                <Link href="/settings">
+                  <Btn variant="primary">Connect messaging</Btn>
+                </Link>
+              }
+            />
           ) : (
             <ul data-testid="inbox-thread-list">
               {filteredThreads.map((t) => {
@@ -433,6 +445,14 @@ export function InboxPage() {
                     if (e.key === "Enter" && (e.metaKey || e.ctrlKey)) handleSend();
                   }}
                 />
+                {aiDrafted && draft.trim() && (
+                  <AiFeedbackBar
+                    content={draft}
+                    feature="social"
+                    clientId={clientId}
+                    prompt="Draft reply"
+                  />
+                )}
                 <div className="flex flex-wrap gap-2">
                   <Btn
                     variant="ghost"
@@ -520,6 +540,14 @@ export function InboxPage() {
             placeholder="Broadcast message — use {{name}} for personalization"
             className="w-full rounded-card border border-border-hairline bg-navy-base/40 px-3 py-2 text-sm"
           />
+          {broadcastBody.trim() && (
+            <AiFeedbackBar
+              content={broadcastBody}
+              feature="social"
+              prompt={broadcastOffer}
+              clientId={clientId}
+            />
+          )}
           {waTemplates?.length ? (
             <p className="text-xs text-text-muted">
               Approved WA templates: {waTemplates.map((t) => t.name).join(", ")}

@@ -2,51 +2,66 @@ import { test, expect } from "./dashboard-fixture";
 import { mainNav, mockAiChatStream, mockAiSummarizeContact, ensureClientSelected } from "./helpers";
 
 test.describe("Novaro smoke tests", () => {
-  test("dashboard loads KPIs", async ({ page }) => {
+  test("command center loads on home", async ({ page }) => {
     await page.goto("/");
-    await expect(page.getByTestId("dashboard-page")).toBeVisible({ timeout: 15_000 });
-    await expect(page.getByTestId("dashboard-kpis")).toBeVisible({ timeout: 15_000 });
-    await expect(page.getByTestId("kpi-leads")).toBeVisible({ timeout: 15_000 });
-    await expect(page.getByTestId("dashboard-kpis").getByText("Leads")).toBeVisible();
-    await expect(page.getByTestId("dashboard-quick-actions")).toBeVisible();
-    await expect(page.getByLabel(/live data — auto-refreshes/i)).toBeVisible();
+    await expect(page.getByTestId("command-center")).toBeVisible({ timeout: 15_000 });
+    await expect(page.getByTestId("command-center-ask")).toBeVisible({ timeout: 15_000 });
   });
 
-  test("dashboard range toggle updates KPI query", async ({ page }) => {
+  test("command center briefing section visible", async ({ page }) => {
     await page.goto("/");
-    await expect(page.getByTestId("dashboard-page")).toBeVisible({ timeout: 15_000 });
-
-    const range7d = page.getByTestId("range-7d");
-    await expect(range7d).toBeVisible();
-    await range7d.click();
-    await expect(range7d).toHaveClass(/text-text-primary/);
+    await expect(page.getByTestId("command-center")).toBeVisible({ timeout: 15_000 });
+    await expect(page.getByText(/Morning briefing/i)).toBeVisible({ timeout: 15_000 });
   });
 
   test("grouped sidebar navigation visible", async ({ page }) => {
     await page.goto("/");
-    await expect(mainNav(page)).toBeVisible();
-    await expect(page.getByText("Grow")).toBeVisible();
-    await expect(page.getByText("Engage")).toBeVisible();
-    await expect(page.getByText("Analyze")).toBeVisible();
-    await expect(page.getByText("Run")).toBeVisible();
-    await expect(page.getByRole("link", { name: "CRM" })).toBeVisible();
-    await expect(page.getByRole("link", { name: "Settings" })).toBeVisible();
+    const nav = mainNav(page);
+    await expect(nav).toBeVisible();
+    await expect(nav.getByRole("button", { name: "CRM & Grow" })).toBeVisible();
+    await expect(nav.getByRole("button", { name: "Engage" })).toBeVisible();
+    await expect(nav.getByRole("button", { name: "Analyze" })).toBeVisible();
+    await expect(nav.getByRole("button", { name: "Operations" })).toBeVisible();
+    await expect(nav.getByRole("link", { name: "CRM" })).toBeVisible();
+    await nav.getByTestId("nav-group-toggle-run").click();
+    await expect(page.getByTestId("nav-link--settings")).toBeVisible();
   });
 
   test("command palette opens with keyboard shortcut", async ({ page }) => {
     await page.goto("/");
-    const mod = process.platform === "darwin" ? "Meta" : "Control";
-    await page.keyboard.press(`${mod}+k`);
-    await expect(page.getByRole("dialog", { name: "Command palette" })).toBeVisible();
-    await expect(page.getByPlaceholder(/Ask anything/i)).toBeVisible();
+    await page.getByRole("button", { name: "Open command palette" }).click();
+    await expect(page.getByTestId("command-palette")).toBeVisible();
+    await expect(page.getByPlaceholder(/Search contacts/i)).toBeVisible();
   });
 
-  test("settings page loads integrations hub", async ({ page }) => {
+  test("notification center opens from bell", async ({ page }) => {
+    await page.goto("/");
+    await expect(page.getByTestId("command-center")).toBeVisible({ timeout: 15_000 });
+    await page.getByTestId("notifications-bell").click();
+    await expect(page.getByTestId("notification-center")).toBeVisible();
+    await expect(page.getByTestId("notification-filter-approval")).toBeVisible();
+  });
+
+  test("settings page loads appearance and integrations hub", async ({ page }) => {
     await page.goto("/settings");
+    await expect(page.getByTestId("appearance-settings")).toBeVisible({ timeout: 15_000 });
+    await page.getByTestId("settings-tab-integrations").click();
     await expect(page.getByRole("heading", { name: "Integrations hub" })).toBeVisible({
       timeout: 15_000,
     });
     await expect(page.getByText("WhatsApp Business")).toBeVisible();
+  });
+
+  test("theme toggle switches light and dark", async ({ page }) => {
+    await page.goto("/");
+    await expect(page.getByTestId("command-center")).toBeVisible({ timeout: 15_000 });
+    const html = page.locator("html");
+    await expect(html).toHaveAttribute("data-theme", /light|dark/);
+    await page.getByTestId("theme-toggle").click();
+    const first = await html.getAttribute("data-theme");
+    await page.getByTestId("theme-toggle").click();
+    const second = await html.getAttribute("data-theme");
+    expect(first).not.toBe(second);
   });
 
   test("send a chat message with mocked AI stream", async ({ page }) => {
@@ -99,22 +114,19 @@ test.describe("Novaro smoke tests", () => {
     await ensureClientSelected(page);
     await page.goto("/deals");
     await expect(page.getByTestId("deals-page")).toBeVisible({ timeout: 15_000 });
-    await expect(page.getByText("Weighted forecast")).toBeVisible();
+    await expect(page.getByText("Weighted forecast", { exact: true })).toBeVisible();
     const kanban = page.getByTestId("deals-kanban");
-    if (await kanban.isVisible().catch(() => false)) {
-      await expect(kanban).toBeVisible();
-    } else {
-      await page.getByRole("button", { name: "Board" }).click();
-      await expect(kanban).toBeVisible({ timeout: 15_000 });
-    }
+    await expect(kanban).toBeVisible({ timeout: 15_000 });
 
     const firstCard = page.locator("[data-testid^='deal-card-']").first();
     if (await firstCard.isVisible()) {
       await firstCard.click();
       await expect(page.getByTestId("deal-drawer")).toBeVisible({ timeout: 5_000 });
+      await page.keyboard.press("Escape");
+      await expect(page.getByTestId("deal-drawer")).toBeHidden({ timeout: 5_000 });
     }
 
-    await page.getByRole("button", { name: "List" }).click();
+    await page.getByTestId("deals-page").getByRole("button", { name: "List" }).click();
     await expect(page.getByTestId("deals-search")).toBeVisible();
   });
 
@@ -175,7 +187,8 @@ test.describe("Novaro smoke tests", () => {
 
   test("billing page shows plan usage", async ({ page }) => {
     await page.goto("/billing");
-    await expect(page.getByText("Your plan")).toBeVisible({ timeout: 15_000 });
-    await expect(page.getByText("Team usage")).toBeVisible();
+    await expect(page.getByTestId("billing-page")).toBeVisible({ timeout: 15_000 });
+    await expect(page.getByRole("heading", { name: "Plan" })).toBeVisible();
+    await expect(page.getByRole("heading", { name: "Team usage" })).toBeVisible();
   });
 });

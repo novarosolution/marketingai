@@ -1,5 +1,7 @@
 "use client";
 
+import Link from "next/link";
+
 import { useMemo, useState } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { api } from "@/lib/api";
@@ -13,20 +15,33 @@ import type {
   AdsOptimizeResponse,
   ContextUsedSummary,
   Insight,
+  OverviewResponse,
   Paginated,
   PacingAlert,
+  AdForecastPrediction,
+  RangeKey,
+  TimeseriesResponse,
 } from "@/lib/types";
 import { formatINR, formatNumber } from "@/lib/format";
 import { AnalyzePageShell } from "@/components/analyze/analyze-page-shell";
 import { Panel } from "@/components/ui/panel";
 import { ContextUsedExpander } from "@/components/ai/context-used-expander";
+import { AiFeedbackBar } from "@/components/ai/ai-feedback-bar";
 import { Btn } from "@/components/ui/btn";
 import { Chip } from "@/components/ui/chip";
+import { ModuleEmptyState } from "@/components/onboarding/module-empty-state";
 import { EmptyState } from "@/components/ui/empty-state";
 import { QueryError } from "@/components/ui/query-error";
 import { PanelSkeleton } from "@/components/ui/skeleton";
 import { useConfirm } from "@/components/ui/modal";
+import { RangeToggle } from "@/components/ui/range-toggle";
+import { ChartWrapper, LazyLineChart } from "@/components/ui/chart-wrapper";
+import { DashboardKpiCard } from "@/components/dashboard/dashboard-kpi-card";
+import { DashboardInsightNote } from "@/components/charts/dashboard-insight-note";
+import { alignPriorSeries } from "@/lib/chart-export";
+import { CHART_COLORS, CHART_HEX } from "@/components/charts/chart-theme";
 import { cn } from "@/lib/cn";
+import { PredictionCard } from "@/components/predictions/prediction-card";
 
 const TABS = ["Campaigns", "Pacing", "Optimization"] as const;
 
@@ -65,6 +80,30 @@ export function AdsPage() {
   const [expandedCamp, setExpandedCamp] = useState<string | null>(null);
   const [optimizeSummary, setOptimizeSummary] = useState("");
   const [optimizeContextUsed, setOptimizeContextUsed] = useState<ContextUsedSummary | null>(null);
+  const [range, setRange] = useState<RangeKey>("30d");
+  const [spendCompare, setSpendCompare] = useState(false);
+
+  const overviewQ = useQuery({
+    queryKey: ["overview", clientId, range],
+    queryFn: async () => {
+      const { data } = await api.get<OverviewResponse>("/analytics/overview", {
+        params: { clientId, range },
+      });
+      return data;
+    },
+    enabled: !!clientId,
+  });
+
+  const spendTsQ = useQuery({
+    queryKey: ["timeseries", clientId, "spend", range, spendCompare],
+    queryFn: async () => {
+      const { data } = await api.get<TimeseriesResponse>("/analytics/timeseries", {
+        params: { clientId, metric: "spend", range, includePrior: spendCompare },
+      });
+      return data;
+    },
+    enabled: !!clientId,
+  });
 
   const { data: accounts } = useQuery({
     queryKey: ["ad-accounts", clientId],
@@ -101,6 +140,17 @@ export function AdsPage() {
     queryKey: ["ads-pacing", clientId],
     queryFn: async () => {
       const { data } = await api.get<PacingAlert[]>("/ads/pacing", { params: { clientId } });
+      return data;
+    },
+    enabled: !!clientId && tab === "Pacing",
+  });
+
+  const { data: adsForecast, isLoading: adsForecastLoading } = useQuery({
+    queryKey: ["predictions", "ads", clientId],
+    queryFn: async () => {
+      const { data } = await api.get<AdForecastPrediction>("/predictions/ads", {
+        params: { clientId, includeNarrative: true },
+      });
       return data;
     },
     enabled: !!clientId && tab === "Pacing",
@@ -246,21 +296,24 @@ export function AdsPage() {
         </div>
       }
       toolbar={
-        <div className="inline-flex rounded-full border border-border-hairline bg-navy-deep/60 p-0.5">
-          {TABS.map((t) => (
-            <button
-              key={t}
-              type="button"
-              data-testid={`ads-tab-${t.toLowerCase()}`}
-              onClick={() => setTab(t)}
-              className={cn(
-                "interactive rounded-full px-3 py-1.5 type-caption",
-                tab === t ? "bg-accent-royal/20 text-text-primary" : "text-text-muted"
-              )}
-            >
-              {t}
-            </button>
-          ))}
+        <div className="flex flex-wrap items-center gap-3">
+          <div className="inline-flex rounded-full border border-border-hairline bg-navy-deep/60 p-0.5">
+            {TABS.map((t) => (
+              <button
+                key={t}
+                type="button"
+                data-testid={`ads-tab-${t.toLowerCase()}`}
+                onClick={() => setTab(t)}
+                className={cn(
+                  "interactive rounded-full px-3 py-1.5 type-caption",
+                  tab === t ? "bg-accent-royal/20 text-text-primary" : "text-text-muted"
+                )}
+              >
+                {t}
+              </button>
+            ))}
+          </div>
+          <RangeToggle value={range} onChange={setRange} />
         </div>
       }
     >
@@ -278,6 +331,91 @@ export function AdsPage() {
         </div>
       )}
 
+      {overviewQ.data && (
+        <>
+          <DashboardInsightNote range={range} overview={overviewQ.data} autoAi={false} />
+          <div className="grid gap-3 sm:grid-cols-2 xl:grid-cols-4">
+            <DashboardKpiCard
+              label="Spend"
+              value={overviewQ.data.kpis.spend}
+              format={(n) => formatINR(n, true)}
+              delta={overviewQ.data.deltas.spend}
+              higherIsBetter={false}
+              sparkline={spendTsQ.data?.series}
+              sparkColor={CHART_COLORS.amber}
+              testId="ads-kpi-spend"
+            />
+            <DashboardKpiCard
+              label="ROAS"
+              value={overviewQ.data.kpis.roas}
+              format={(n) => n.toFixed(2)}
+              suffix="x"
+              delta={overviewQ.data.deltas.roas}
+              testId="ads-kpi-roas"
+            />
+            <DashboardKpiCard
+              label="Leads"
+              value={overviewQ.data.kpis.leads}
+              format={formatNumber}
+              delta={overviewQ.data.deltas.leads}
+              testId="ads-kpi-leads"
+            />
+            <DashboardKpiCard
+              label="Revenue"
+              value={overviewQ.data.kpis.revenue}
+              format={(n) => formatINR(n, true)}
+              delta={overviewQ.data.deltas.revenue}
+              testId="ads-kpi-revenue"
+            />
+          </div>
+          <ChartWrapper
+            title="Ad spend trend"
+            subtitle={`Daily spend · ${range}`}
+            loading={spendTsQ.isLoading}
+            range={range}
+            onRangeChange={setRange}
+            compare={spendCompare}
+            onCompareChange={setSpendCompare}
+            showCompare
+            exportFilename={`ads-spend-${range}`}
+            exportData={(spendTsQ.data?.series ?? []).map((p) => ({
+              label: p.date,
+              value: p.value,
+            }))}
+          >
+            {spendTsQ.isError ? (
+              <QueryError onRetry={() => spendTsQ.refetch()} />
+            ) : (
+              <LazyLineChart
+                series={[
+                  {
+                    key: "spend",
+                    name: "Spend",
+                    color: CHART_COLORS.amber,
+                    data: spendTsQ.data?.series ?? [],
+                  },
+                  ...(spendCompare && spendTsQ.data?.priorSeries?.length
+                    ? [
+                        {
+                          key: "prior",
+                          name: "Prior period",
+                          color: CHART_HEX.axis,
+                          dashed: true,
+                          data: alignPriorSeries(
+                            spendTsQ.data.series,
+                            spendTsQ.data.priorSeries
+                          ),
+                        },
+                      ]
+                    : []),
+                ]}
+                valueFormatter={(v) => formatINR(v, true)}
+              />
+            )}
+          </ChartWrapper>
+        </>
+      )}
+
       {optimizeSummary && tab !== "Optimization" && (
         <div className="border-l-2 border-accent-cyan pl-3">
           <p className="text-sm text-text-secondary">{optimizeSummary}</p>
@@ -292,9 +430,13 @@ export function AdsPage() {
           ) : campError ? (
             <QueryError onRetry={() => refetchCampaigns()} />
           ) : !campaigns?.length ? (
-            <EmptyState
-              title="No ad campaigns"
-              description="Connect Meta or Google Ads, then sync to pull live data."
+            <ModuleEmptyState
+              preset="ads-empty"
+              action={
+                <Link href="/settings">
+                  <Btn variant="primary">Connect ads</Btn>
+                </Link>
+              }
             />
           ) : (
             <div className="space-y-3">
@@ -395,6 +537,31 @@ export function AdsPage() {
       )}
 
       {tab === "Pacing" && (
+        <div className="space-y-4">
+          {(adsForecastLoading || adsForecast) && (
+            <Panel
+              title="Spend forecast (7 days)"
+              subtitle="Estimate from current daily spend rate"
+              data-testid="ads-forecast-panel"
+            >
+              {adsForecastLoading ? (
+                <PanelSkeleton rows={4} />
+              ) : adsForecast ? (
+                <div className="space-y-3">
+                  <PredictionCard prediction={adsForecast} clientId={clientId!} />
+                  {adsForecast.campaigns.length > 0 && (
+                    <ul className="text-xs text-text-secondary space-y-1">
+                      {adsForecast.campaigns.slice(0, 4).map((c) => (
+                        <li key={c.entityId}>
+                          {c.name}: ~{formatINR(c.forecastSpend7d)} · pacing {c.pacingPct}%
+                        </li>
+                      ))}
+                    </ul>
+                  )}
+                </div>
+              ) : null}
+            </Panel>
+          )}
         <Panel title="Budget pacing alerts">
           {pacingLoading ? (
             <PanelSkeleton />
@@ -431,6 +598,7 @@ export function AdsPage() {
             </ul>
           )}
         </Panel>
+        </div>
       )}
 
       {tab === "Optimization" && (
@@ -441,6 +609,7 @@ export function AdsPage() {
           {optimizeSummary && (
             <div className="mb-4 border-l-2 border-accent-cyan pl-3">
               <p className="text-sm text-text-secondary">{optimizeSummary}</p>
+              <AiFeedbackBar content={optimizeSummary} feature="ads_optimize" clientId={clientId} className="mt-2" />
               <ContextUsedExpander contextUsed={optimizeContextUsed} />
             </div>
           )}

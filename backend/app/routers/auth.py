@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 from bson import ObjectId
-from fastapi import APIRouter, Depends, HTTPException, Request, Response, status
+from fastapi import APIRouter, Depends, HTTPException, Query, Request, Response, status
 from jose import JWTError
 from motor.motor_asyncio import AsyncIOMotorDatabase
 
@@ -196,3 +196,35 @@ async def team_members(
 async def logout(response: Response) -> None:
     response.delete_cookie(COOKIE_ACCESS, path="/")
     response.delete_cookie(COOKIE_REFRESH, path="/")
+
+
+@router.get("/google")
+async def google_login_start(
+    db: AsyncIOMotorDatabase = Depends(get_db),
+) -> RedirectResponse:
+    """Start Google OAuth login (requires GOOGLE_CLIENT_ID/SECRET)."""
+    from app.services.google_oauth import begin_google_login
+
+    url = await begin_google_login(db)
+    return RedirectResponse(url=url, status_code=302)
+
+
+@router.get("/google/callback")
+async def google_login_callback(
+    response: Response,
+    code: str = Query(default=""),
+    state: str = Query(default=""),
+    db: AsyncIOMotorDatabase = Depends(get_db),
+) -> RedirectResponse:
+    from app.config import settings
+    from app.services.google_oauth import handle_google_login
+
+    if not code or not state:
+        raise HTTPException(status_code=400, detail="Missing OAuth parameters")
+    user = await handle_google_login(db, code=code, state=state)
+    tokens = _build_token_response(user)
+    _set_auth_cookies(response, tokens.access_token, tokens.refresh_token)
+    return RedirectResponse(
+        url=f"{settings.frontend_origin.rstrip('/')}/?googleLogin=1",
+        status_code=302,
+    )

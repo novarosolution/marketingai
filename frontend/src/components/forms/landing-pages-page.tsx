@@ -20,6 +20,7 @@ import type {
 } from "@/lib/types";
 import { GrowPageShell } from "@/components/grow/grow-page-shell";
 import { Panel } from "@/components/ui/panel";
+import { AiFeedbackBar } from "@/components/ai/ai-feedback-bar";
 import { ContextUsedExpander } from "@/components/ai/context-used-expander";
 import { Btn } from "@/components/ui/btn";
 import { Badge } from "@/components/ui/badge";
@@ -164,6 +165,7 @@ export function LandingPagesPage() {
   const [selectedBlockId, setSelectedBlockId] = useState<string | null>(null);
   const [preview, setPreview] = useState(false);
   const [aiContextUsed, setAiContextUsed] = useState<ContextUsedSummary | null>(null);
+  const [lastLandingAiOutput, setLastLandingAiOutput] = useState("");
   const [search, setSearch] = useState("");
   const debouncedSearch = useDebouncedValue(search, 300);
 
@@ -263,6 +265,12 @@ export function LandingPagesPage() {
         );
       }
       setAiContextUsed(data.contextUsed ?? null);
+      setLastLandingAiOutput(
+        data.blocks
+          .map((b) => Object.values(b.props).filter(Boolean).join(" "))
+          .filter(Boolean)
+          .join("\n")
+      );
       toast("AI copy applied to blocks", "success");
     },
     onError: (e) => toast(getErrorMessage(e), "error"),
@@ -418,6 +426,9 @@ export function LandingPagesPage() {
         subtitle="Block-based pages · publish at /p/{slug}"
       >
         <ContextUsedExpander contextUsed={aiContextUsed} className="mb-4" />
+        {lastLandingAiOutput && (
+          <AiFeedbackBar content={lastLandingAiOutput} feature="generic" clientId={clientId} className="mb-4" />
+        )}
         {isLoading ? (
           <PanelSkeleton />
         ) : isError ? (

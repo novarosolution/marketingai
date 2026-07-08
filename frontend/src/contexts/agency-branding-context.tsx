@@ -5,6 +5,8 @@ import { useQuery } from "@tanstack/react-query";
 import { api } from "@/lib/api";
 import { publicFetch } from "@/lib/public-api";
 import { useAuth } from "@/contexts/auth-context";
+import { applyAccentCssVars } from "@/lib/accent-utils";
+import { refreshChartTheme } from "@/components/charts/chart-theme";
 
 export interface AgencyBranding {
   productName: string;
@@ -42,15 +44,8 @@ const DEFAULTS: AgencyBranding = {
 const AgencyBrandingContext = createContext<AgencyBranding>(DEFAULTS);
 
 function applyThemeVars(b: AgencyBranding) {
-  const root = document.documentElement;
-  root.style.setProperty("--accent-royal", b.primaryColor);
-  root.style.setProperty("--accent-cyan", b.accentColor);
-  root.style.setProperty("--brand-primary", b.primaryColor);
-  root.style.setProperty("--brand-accent", b.accentColor);
-  root.style.setProperty(
-    "--gradient-accent",
-    `linear-gradient(120deg, ${b.accentColor}, ${b.primaryColor})`
-  );
+  applyAccentCssVars(b.primaryColor, b.accentColor);
+  refreshChartTheme();
   if (b.faviconUrl) {
     let link = document.querySelector<HTMLLinkElement>("link[rel='icon']");
     if (!link) {

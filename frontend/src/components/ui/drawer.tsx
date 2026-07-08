@@ -3,8 +3,9 @@
 import { useEffect, useId, useRef } from "react";
 import { AnimatePresence, motion } from "framer-motion";
 import { cn } from "@/lib/cn";
-import { MOTION } from "@/lib/tokens";
+import { springTransition } from "@/lib/motion-presets";
 import { usePrefersReducedMotion } from "@/hooks/use-prefers-reduced-motion";
+import { MOTION } from "@/lib/tokens";
 
 export function Drawer({
   open,
@@ -16,6 +17,8 @@ export function Drawer({
   className,
   testId,
   width = "max-w-lg",
+  headerMeta,
+  headerActions,
 }: {
   open: boolean;
   onClose: () => void;
@@ -26,6 +29,8 @@ export function Drawer({
   className?: string;
   testId?: string;
   width?: string;
+  headerMeta?: React.ReactNode;
+  headerActions?: React.ReactNode;
 }) {
   const reduced = usePrefersReducedMotion();
   const titleId = useId();
@@ -51,7 +56,7 @@ export function Drawer({
       {open && (
         <>
           <motion.div
-            className="fixed inset-0 z-drawer-backdrop bg-navy-deep/70 backdrop-blur-sm"
+            className="fixed inset-0 z-drawer-backdrop bg-[var(--modal-backdrop)] backdrop-blur-sm"
             initial={{ opacity: 0 }}
             animate={{ opacity: 1 }}
             exit={{ opacity: 0 }}
@@ -74,30 +79,32 @@ export function Drawer({
             initial={reduced ? { opacity: 0 } : { x: "100%" }}
             animate={reduced ? { opacity: 1 } : { x: 0 }}
             exit={reduced ? { opacity: 0 } : { x: "100%" }}
-            transition={
-              reduced ? { duration: 0.01 } : MOTION.spring
-            }
+            transition={springTransition(reduced)}
           >
             <div className="flex items-start justify-between gap-3 border-b border-border-hairline px-5 py-4">
-              <div className="min-w-0">
+              <div className="min-w-0 flex-1">
                 <h2
                   id={titleId}
-                  className="truncate font-heading text-lg font-semibold text-text-primary"
+                  className="truncate type-h3 text-text-primary"
                 >
                   {title}
                 </h2>
                 {subtitle && (
                   <p className="mt-0.5 truncate text-sm text-text-muted">{subtitle}</p>
                 )}
+                {headerMeta && <div className="mt-2 flex flex-wrap gap-1.5">{headerMeta}</div>}
               </div>
-              <button
-                type="button"
-                onClick={onClose}
-                className="interactive-subtle rounded-card p-2 text-text-muted hover:bg-navy-raised/60"
-                aria-label="Close drawer"
-              >
-                ✕
-              </button>
+              <div className="flex shrink-0 items-center gap-1">
+                {headerActions}
+                <button
+                  type="button"
+                  onClick={onClose}
+                  className="interactive-subtle rounded-card p-2 text-text-muted hover:bg-navy-raised/60"
+                  aria-label="Close drawer"
+                >
+                  ✕
+                </button>
+              </div>
             </div>
             <div className="flex-1 overflow-y-auto px-5 py-4">{children}</div>
             {footer && (

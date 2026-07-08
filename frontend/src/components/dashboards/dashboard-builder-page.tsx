@@ -1,6 +1,6 @@
 "use client";
 
-import { useCallback, useState } from "react";
+import { useCallback, useEffect, useState } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { api } from "@/lib/api";
 import { useClient } from "@/contexts/client-context";
@@ -16,6 +16,7 @@ import type {
   TimeseriesResponse,
 } from "@/lib/types";
 import { formatINR, formatNumber } from "@/lib/format";
+import { alignPriorSeries } from "@/lib/chart-export";
 import { AnalyzePageShell } from "@/components/analyze/analyze-page-shell";
 import { Panel } from "@/components/ui/panel";
 import { Btn } from "@/components/ui/btn";
@@ -24,12 +25,13 @@ import { QueryError } from "@/components/ui/query-error";
 import { RangeToggle } from "@/components/ui/range-toggle";
 import { Table } from "@/components/ui/table";
 import { useConfirm } from "@/components/ui/modal";
-import { CHART_COLORS } from "@/components/charts/chart-theme";
 import {
   ChartWrapper,
   LazyFunnelChart,
   LazyLineChart,
 } from "@/components/ui/chart-wrapper";
+import { DashboardKpiCard } from "@/components/dashboard/dashboard-kpi-card";
+import { CHART_COLORS, CHART_HEX } from "@/components/charts/chart-theme";
 import { cn } from "@/lib/cn";
 
 const WIDGET_TYPES = [
@@ -49,6 +51,7 @@ function WidgetPreview({
   range: RangeKey;
 }) {
   const metric = (widget.config.metric as string) || "roas";
+  const [compare, setCompare] = useState(false);
 
   const overviewQ = useQuery({
     queryKey: ["dash-overview", clientId, range],
@@ -62,10 +65,10 @@ function WidgetPreview({
   });
 
   const tsQ = useQuery({
-    queryKey: ["dash-ts", clientId, metric, range],
+    queryKey: ["dash-ts", clientId, metric, range, compare],
     queryFn: async () => {
       const { data } = await api.get<TimeseriesResponse>("/analytics/timeseries", {
-        params: { clientId, metric, range },
+        params: { clientId, metric, range, includePrior: compare },
       });
       return data;
     },
@@ -96,36 +99,68 @@ function WidgetPreview({
 
   if (widget.type === "kpi") {
     if (overviewQ.isError) return <QueryError onRetry={() => overviewQ.refetch()} />;
-    if (overviewQ.isLoading || !overviewQ.data) return null;
+    if (overviewQ.isLoading || !overviewQ.data) return <ChartWrapper loading height={120} />;
     const kpis = overviewQ.data.kpis as Record<string, number>;
+    const deltas = overviewQ.data.deltas as Record<string, number | null>;
     const val = kpis[metric] ?? 0;
-    const display =
-      metric === "roas"
-        ? `${val.toFixed(1)}x`
-        : metric === "revenue" || metric === "spend"
-          ? formatINR(val)
-          : formatNumber(val);
-    return <p className="font-heading text-2xl font-bold text-accent-cyan">{display}</p>;
+    const delta = deltas[metric];
+    const isCurrency = metric === "revenue" || metric === "spend";
+    return (
+      <DashboardKpiCard
+        label={widget.title}
+        value={val}
+        format={
+          metric === "roas"
+            ? (n) => n.toFixed(2)
+            : isCurrency
+              ? (n) => formatINR(n, true)
+              : formatNumber
+        }
+        suffix={metric === "roas" ? "x" : metric === "conversionRate" ? "%" : ""}
+        delta={delta}
+        higherIsBetter={metric !== "spend"}
+        sparkline={undefined}
+      />
+    );
   }
 
   if (widget.type === "chart") {
     if (tsQ.isError) return <QueryError onRetry={() => tsQ.refetch()} />;
-    if (tsQ.isLoading) return <ChartWrapper loading />;
+    if (tsQ.isLoading) return <ChartWrapper loading height={180} />;
+    const isCurrency = metric === "revenue" || metric === "spend";
     return (
-      <LazyLineChart
-        series={[
-          {
-            key: metric,
-            name: widget.title,
-            color: CHART_COLORS.cyan,
-            data: tsQ.data?.series ?? [],
-          },
-        ]}
-        height={160}
-        valueFormatter={(v) =>
-          metric === "revenue" || metric === "spend" ? formatINR(v) : formatNumber(v)
-        }
-      />
+      <ChartWrapper
+        height={200}
+        compare={compare}
+        onCompareChange={setCompare}
+        showCompare
+        exportFilename={`${metric}-${range}`}
+        exportData={(tsQ.data?.series ?? []).map((p) => ({ label: p.date, value: p.value }))}
+      >
+        <LazyLineChart
+          series={[
+            {
+              key: metric,
+              name: widget.title,
+              color: CHART_COLORS.cyan,
+              data: tsQ.data?.series ?? [],
+            },
+            ...(compare && tsQ.data?.priorSeries?.length
+              ? [
+                  {
+                    key: "prior",
+                    name: "Prior",
+                    color: CHART_HEX.axis,
+                    dashed: true,
+                    data: alignPriorSeries(tsQ.data.series, tsQ.data.priorSeries),
+                  },
+                ]
+              : []),
+          ]}
+          height={160}
+          valueFormatter={(v) => (isCurrency ? formatINR(v, true) : formatNumber(v))}
+        />
+      </ChartWrapper>
     );
   }
 
@@ -183,7 +218,14 @@ export function DashboardBuilderPage() {
     setDashId(d._id);
     setName(d.name);
     setWidgets(d.widgets);
+    if (d.defaultRange) setRange(d.defaultRange);
   }, []);
+
+  useEffect(() => {
+    if (!dashId && dashboardsQ.data?.length && !widgets.length) {
+      loadDashboard(dashboardsQ.data[0]);
+    }
+  }, [dashId, dashboardsQ.data, widgets.length, loadDashboard]);
 
   const save = useMutation({
     mutationFn: async () => {
@@ -332,7 +374,11 @@ export function DashboardBuilderPage() {
       {dashboardsQ.isLoading && !canvasWidgets.length ? (
         <EmptyState title="Loading…" description="Loading saved dashboards." />
       ) : !canvasWidgets.length ? (
-        <EmptyState title="Empty canvas" description="Add KPI, chart, table, or funnel widgets." />
+        <EmptyState
+          title="Build your first dashboard"
+          description="Pick KPI, chart, table, or funnel widgets above — then drag cards to reorder and save."
+          icon="chart"
+        />
       ) : (
         <div className="grid gap-4 md:grid-cols-2" data-testid="dashboards-canvas">
           {(widgets.length ? widgets : canvasWidgets).map((w, idx) => (
@@ -342,13 +388,21 @@ export function DashboardBuilderPage() {
               onDragStart={() => setDragIdx(idx)}
               onDragOver={(e) => e.preventDefault()}
               onDrop={() => onDrop(idx)}
-              className="glass-card p-4 cursor-grab active:cursor-grabbing"
+              className={cn(
+                "glass-card p-4 cursor-grab active:cursor-grabbing transition-shadow",
+                dragIdx === idx && "ring-1 ring-accent-cyan/40 shadow-glow-sm"
+              )}
               data-testid={`dashboard-widget-${w.id}`}
             >
               <div className="flex items-start justify-between gap-2 mb-3">
-                <div>
-                  <p className="type-caption text-text-muted uppercase">{w.type}</p>
-                  <p className="font-medium text-sm">{w.title}</p>
+                <div className="flex items-start gap-2">
+                  <span className="mt-0.5 text-text-muted select-none" aria-hidden>
+                    ⠿
+                  </span>
+                  <div>
+                    <p className="type-caption text-text-muted uppercase">{w.type}</p>
+                    <p className="font-medium text-sm">{w.title}</p>
+                  </div>
                 </div>
                 {widgets.length > 0 && (
                   <button

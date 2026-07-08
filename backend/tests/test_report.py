@@ -5,6 +5,7 @@ from unittest.mock import MagicMock, patch
 
 import pytest
 
+from app.services.agency_branding_service import default_product_name
 from app.services.report import _build_html, html_to_pdf
 
 
@@ -47,7 +48,7 @@ def test_build_html_contains_client_name():
     )
     assert "Sahaj Clinic" in html
     assert "ROAS is trending up" in html
-    assert "Novaro AI" in html
+    assert default_product_name() in html
 
 
 def test_html_to_pdf():

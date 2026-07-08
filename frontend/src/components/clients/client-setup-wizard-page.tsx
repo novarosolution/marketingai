@@ -654,7 +654,7 @@ export function ClientSetupWizardPage({ clientId }: { clientId?: string }) {
     <div className="mx-auto max-w-3xl space-y-4 pb-12" data-testid="client-setup-wizard">
       <div className="flex items-center justify-between gap-4">
         <div>
-          <h1 className="font-heading text-xl font-semibold">Client setup</h1>
+          <h1 className="type-h1 text-text-primary">Client setup</h1>
           <p className="text-sm text-text-muted">{name || wizardState?.basics?.name}</p>
         </div>
         <Btn variant="ghost" className="text-xs" onClick={() => router.push("/clients")}>

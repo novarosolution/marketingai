@@ -61,25 +61,34 @@ async def resolve_portal_branding(
             }
         )
         if doc:
-            return _public_branding(doc)
+            return await _public_branding(db, doc)
 
     if slug:
         doc = await db.clients.find_one({"portalSettings.slug": slug, "portalSettings.enabled": True})
         if doc:
-            return _public_branding(doc)
+            return await _public_branding(db, doc)
 
     return None
 
 
-def _public_branding(client: dict) -> dict:
+async def _public_branding(db: AsyncIOMotorDatabase, client: dict) -> dict:
+    from app.services.brand_resolver import resolve_client_branding
+
     ps = client.get("portalSettings") or default_portal_settings(client.get("name", ""))
-    branding = ps.get("branding") or {}
+    bundle = await resolve_client_branding(db, client_id=str(client["_id"]))
     return {
         "clientId": str(client["_id"]),
         "slug": ps.get("slug", ""),
-        "brandName": branding.get("brandName") or client.get("name", ""),
-        "logoUrl": branding.get("logoUrl", ""),
-        "accentColor": branding.get("accentColor", "#2a6bff"),
-        "secondaryColor": branding.get("secondaryColor", "#22d3ff"),
+        "brandName": bundle.brand_name,
+        "productName": bundle.product_name,
+        "supportEmail": bundle.support_email,
+        "logoUrl": bundle.logo_url,
+        "logoLightUrl": bundle.logo_light_url,
+        "logoDarkUrl": bundle.logo_dark_url,
+        "faviconUrl": bundle.favicon_url,
+        "accentColor": bundle.primary_color,
+        "secondaryColor": bundle.secondary_color,
+        "primaryColor": bundle.primary_color,
+        "hideVendorBranding": bundle.hide_vendor_branding,
         "features": ps.get("features") or default_portal_settings("")["features"],
     }

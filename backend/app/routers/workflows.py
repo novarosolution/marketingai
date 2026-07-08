@@ -65,9 +65,14 @@ async def create_workflow(
     user: dict = Depends(require_role("member")),
     db: AsyncIOMotorDatabase = Depends(get_db),
 ) -> WorkflowRead:
-    from app.services.billing import check_usage_limits
+    from app.services.billing import check_client_resource_limits, check_usage_limits
+    from app.services.sub_account_usage import check_sub_account_limit, sub_account_id_for_client
 
     await check_usage_limits(db, user["teamId"], resource="workflows")
+    await check_client_resource_limits(db, user["teamId"], payload.client_id, resource="workflows")
+    sub_id = await sub_account_id_for_client(db, payload.client_id)
+    if sub_id:
+        await check_sub_account_limit(db, sub_id, "workflows")
     doc = model_to_doc(payload)
     doc["createdAt"] = utc_now()
     result = await db.workflows.insert_one(doc)

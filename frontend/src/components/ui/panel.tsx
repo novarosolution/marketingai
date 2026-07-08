@@ -1,5 +1,3 @@
-"use client";
-
 import { cn } from "@/lib/cn";
 import { Card } from "@/components/ui/card";
 
@@ -29,13 +27,13 @@ export function Panel({
           <div>
             {title && <h3 className="type-h3 text-text-primary">{title}</h3>}
             {subtitle && (
-              <p className="mt-0.5 type-caption text-text-muted">{subtitle}</p>
+              <p className="mt-1 type-caption text-text-muted">{subtitle}</p>
             )}
           </div>
           {action}
         </div>
       )}
-      <div className="flex-1 p-5">{children}</div>
+      <div className={cn("flex-1", padding === "none" ? "" : "p-5")}>{children}</div>
     </Card>
   );
 }

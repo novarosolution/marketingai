@@ -25,10 +25,12 @@ router = APIRouter(prefix="/auth/portal", tags=["portal-auth"])
 
 
 def _set_auth_cookies(response: Response, access: str, refresh: str) -> None:
+    from app.config import settings
+
     cookie_opts = {
         "httponly": True,
         "samesite": "lax",
-        "secure": False,
+        "secure": settings.cookie_secure,
         "path": "/",
     }
     response.set_cookie(COOKIE_ACCESS, access, max_age=15 * 60, **cookie_opts)

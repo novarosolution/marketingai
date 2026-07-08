@@ -8,6 +8,7 @@ from motor.motor_asyncio import AsyncIOMotorDatabase
 
 from app.models.common import utc_now
 from app.services.analytics import get_overview
+from app.services.client_health_signals import last_activity_at
 from app.utils.crud import get_doc_or_404, parse_object_id
 
 
@@ -93,6 +94,15 @@ async def get_agency_overview(
         budget = float(kpis.get("budget", 0)) or 1
         spend_ratio = spend / budget if budget else 0
         mrr = await _client_mrr(db, cid)
+        oid = client["_id"]
+        active_deals = await db.deals.count_documents({"clientId": oid, "status": "open"})
+        overdue_invoices = await db.invoices.count_documents(
+            {"clientId": oid, "status": "overdue"}
+        )
+        pending_approvals = await db.approval_requests.count_documents(
+            {"clientId": oid, "status": "pending"}
+        )
+        last_activity = await last_activity_at(db, cid)
 
         health = _health_score(
             roas=roas,
@@ -115,6 +125,10 @@ async def get_agency_overview(
                 "mrr": mrr,
                 "healthScore": health,
                 "roas": roas,
+                "activeDeals": active_deals,
+                "overdueInvoices": overdue_invoices,
+                "pendingApprovals": pending_approvals,
+                "lastActivityAt": last_activity,
             }
         )
 

@@ -38,6 +38,8 @@ class ClientUsageRow(MongoModel):
     funnels: int = 0
     ai_calls_month: int = Field(default=0, alias="aiCallsMonth")
     integrations_connected: int = Field(default=0, alias="integrationsConnected")
+    limits: dict[str, int] = Field(default_factory=dict)
+    over_limit: dict[str, bool] = Field(default_factory=dict, alias="overLimit")
 
 
 class BillingUsageResponse(MongoModel):

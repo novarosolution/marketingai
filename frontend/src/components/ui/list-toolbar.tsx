@@ -80,6 +80,8 @@ export function ListToolbar({
     [activeViewId]
   );
 
+  const filterList = Array.isArray(filters) ? filters : [];
+
   return (
     <div
       className={cn("space-y-3", className)}
@@ -96,7 +98,7 @@ export function ListToolbar({
             className="min-w-[200px] flex-1"
           />
         )}
-        {filters.map((f) => (
+        {filterList.map((f) => (
           <Select
             key={f.id}
             value={f.value}

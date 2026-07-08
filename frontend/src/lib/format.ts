@@ -12,6 +12,36 @@ export function formatINR(value: number, compact = false): string {
   }).format(value);
 }
 
+/** Compact number for chart axes (1.2K, 3.4M). */
+export function formatCompactNumber(value: number): string {
+  const abs = Math.abs(value);
+  if (abs >= 1_000_000) return `${(value / 1_000_000).toFixed(1)}M`;
+  if (abs >= 1_000) return `${(value / 1_000).toFixed(1)}K`;
+  if (abs >= 100) return value.toFixed(0);
+  if (Number.isInteger(value)) return String(value);
+  return value.toFixed(1);
+}
+
+export function formatPercent(value: number, decimals = 1): string {
+  return `${value.toFixed(decimals)}%`;
+}
+
+export type ChartValueKind = "number" | "currency" | "percent" | "ratio";
+
+/** Axis + tooltip formatter by metric kind. */
+export function formatChartValue(value: number, kind: ChartValueKind = "number"): string {
+  switch (kind) {
+    case "currency":
+      return formatINR(value, true);
+    case "percent":
+      return formatPercent(value);
+    case "ratio":
+      return `${value.toFixed(2)}x`;
+    default:
+      return formatCompactNumber(value);
+  }
+}
+
 export function formatNumber(value: number): string {
   return new Intl.NumberFormat("en-IN").format(value);
 }

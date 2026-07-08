@@ -46,6 +46,7 @@ class TimeseriesResponse(MongoModel):
     metric: str
     range: RangeKey
     series: list[TimeseriesPoint]
+    prior_series: list[TimeseriesPoint] | None = Field(default=None, alias="priorSeries")
 
 
 class ChannelROI(MongoModel):

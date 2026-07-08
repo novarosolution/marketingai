@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+import logging
 from datetime import date, timedelta
 from typing import Any
 
@@ -13,12 +14,16 @@ from motor.motor_asyncio import AsyncIOMotorDatabase
 
 from app.db import get_db
 from app.dependencies.auth import get_current_user, require_role
+
+logger = logging.getLogger(__name__)
 from app.models.ai import (
     AnalyzeAction,
     AnalyzeRequest,
     AnalyzeResponse,
     ContactSummarizeRequest,
     ContactSummarizeResponse,
+    DealSummarizeRequest,
+    DealSummarizeResponse,
     DealsAtRiskRequest,
     DealsAtRiskResponse,
     AtRiskDeal,
@@ -121,6 +126,62 @@ def _ai_http_error(exc: AIServiceError) -> HTTPException:
     return HTTPException(status_code=exc.status_code, detail=str(exc))
 
 
+async def _persist_conversation_messages(
+    db: AsyncIOMotorDatabase,
+    conv_id,
+    messages: list,
+) -> None:
+    """Write conversation messages to MongoDB (never deletes — append/update only)."""
+    await db.conversations.update_one(
+        {"_id": parse_object_id(conv_id)},
+        {"$set": {"messages": messages, "updatedAt": utc_now()}},
+    )
+
+
+async def _generate_chat_reply(
+    claude_messages: list[dict[str, str]],
+    *,
+    system_prompt: str,
+) -> str:
+    """Stream-capable fallback chain: Bedrock → Claude → Groq/Gemini."""
+    from app.config import settings as app_settings
+    from app.services.ai_providers.bedrock import BedrockProvider
+    from app.services.ai_providers.registry import generate_chat_text
+
+    use_bedrock = (
+        app_settings.bedrock_prefer_over_claude or not app_settings.anthropic_configured()
+    ) and BedrockProvider().is_available()
+    if use_bedrock:
+        try:
+            bedrock = BedrockProvider()
+            parts: list[str] = []
+            async for chunk in bedrock.stream_messages(
+                claude_messages, system=system_prompt, max_tokens=1200
+            ):
+                parts.append(chunk)
+            if parts:
+                return "".join(parts)
+        except AIServiceError as bedrock_exc:
+            logger.warning("Bedrock chat failed: %s", bedrock_exc)
+
+    from app.services.ai_service import claude_invoke_available
+
+    if claude_invoke_available():
+        try:
+            parts = []
+            async for chunk in stream_claude(claude_messages, system=system_prompt):
+                parts.append(chunk)
+            if parts:
+                return "".join(parts)
+        except AIServiceError as claude_exc:
+            logger.warning("Claude chat failed, falling back to free providers: %s", claude_exc)
+
+    chat_result = await generate_chat_text(
+        claude_messages, system=system_prompt, max_tokens=1200
+    )
+    return chat_result.text
+
+
 def _cascade_ctx(
     db: AsyncIOMotorDatabase,
     user: dict,
@@ -143,6 +204,178 @@ def _messages_for_claude(stored: list[dict[str, Any]]) -> list[dict[str, str]]:
         for msg in stored
         if msg.get("role") in ("user", "assistant")
     ]
+
+
+async def _handle_forget_memory(
+    db: AsyncIOMotorDatabase,
+    *,
+    team_id,
+    user_id,
+    query: str,
+    client_id: str | None,
+) -> str:
+    from app.services.memory.search import retrieve_memories
+    from app.services.memory.store import delete_memory
+
+    matches = await retrieve_memories(
+        db,
+        team_id=team_id,
+        user_id=user_id,
+        query=query,
+        client_id=client_id,
+        limit=5,
+        min_score=0.35,
+    )
+    removed = 0
+    for m in matches:
+        if query.lower() in m.content.lower() or m.score >= 0.5:
+            if await delete_memory(db, team_id=team_id, memory_id=m.memory_id):
+                removed += 1
+    if removed:
+        return f"Done — I removed {removed} matching memor{'y' if removed == 1 else 'ies'}."
+    return "I couldn't find a matching memory to forget. Try the Memory screen to browse and delete."
+
+
+async def _prepare_chat_memory(
+    db: AsyncIOMotorDatabase,
+    *,
+    user: dict,
+    message: str,
+    client_id: str | None,
+    system_prompt: str,
+    conversation_id: str | None,
+) -> tuple[str, list[dict], str | None, list]:
+    """Handle remember/forget intents; enrich system with ranked retrieval context."""
+    from app.models.memory import MemoryRecallItem
+    from app.services.context_retrieval.assembler import assemble_chat_context
+    from app.services.memory.capture import parse_forget_intent, parse_remember_intent, save_explicit_memory
+
+    remember = parse_remember_intent(message)
+    if remember:
+        await save_explicit_memory(
+            db,
+            team_id=user["teamId"],
+            user_id=user["_id"],
+            content=remember,
+            client_id=client_id,
+            conversation_id=conversation_id,
+        )
+        recall = MemoryRecallItem(
+            _id="explicit",
+            content=remember[:300],
+            scope="client" if client_id else "user",
+            source="explicit",
+            importance=0.9,
+            pinned=False,
+            clientId=client_id,
+        )
+        return (
+            system_prompt,
+            [recall.model_dump(by_alias=True, mode="json")],
+            f"Got it — I'll remember: **{remember}**. I'll apply this in future conversations automatically.",
+            [],
+        )
+
+    forget = parse_forget_intent(message)
+    if forget:
+        reply = await _handle_forget_memory(
+            db,
+            team_id=user["teamId"],
+            user_id=user["_id"],
+            query=forget,
+            client_id=client_id,
+        )
+        return system_prompt, [], reply, []
+
+    assembled = await assemble_chat_context(
+        db,
+        query=message,
+        team_id=user["teamId"],
+        user_id=user["_id"],
+        client_id=client_id,
+    )
+    enriched = system_prompt
+    if assembled.context_block:
+        enriched = f"{system_prompt}\n\n{assembled.context_block}".strip()
+    used = [r.model_dump(by_alias=True, mode="json") for r in assembled.memories_used]
+    return enriched, used, None, assembled.retrieval_items
+
+
+async def _capture_chat_memories(
+    db: AsyncIOMotorDatabase,
+    *,
+    user: dict,
+    user_message: str,
+    assistant_reply: str,
+    client_id: str | None,
+    conversation_id: str,
+    skip: bool = False,
+) -> None:
+    if skip or not assistant_reply.strip():
+        return
+    from app.services.memory.capture import extract_and_store_memories
+
+    try:
+        await extract_and_store_memories(
+            db,
+            team_id=user["teamId"],
+            user_id=user["_id"],
+            user_message=user_message,
+            assistant_reply=assistant_reply,
+            client_id=client_id,
+            conversation_id=conversation_id,
+        )
+    except Exception as exc:
+        logger.debug("Post-chat memory capture skipped: %s", exc)
+
+
+async def _load_attachment_context(
+    db: AsyncIOMotorDatabase,
+    attachment_ids: list[str],
+) -> str:
+    if not attachment_ids:
+        return ""
+    parts: list[str] = []
+    for aid in attachment_ids[:5]:
+        try:
+            doc = await db.assets.find_one({"_id": parse_object_id(aid, "attachmentId")})
+        except Exception:
+            continue
+        if not doc:
+            continue
+        name = doc.get("name", "attachment")
+        if doc.get("visionDescription"):
+            parts.append(f"[{name}] {doc['visionDescription'][:2000]}")
+        elif doc.get("extractedText"):
+            parts.append(f"[{name}]\n{doc['extractedText'][:3000]}")
+        else:
+            parts.append(f"[{name}] (uploaded file — type {doc.get('mimeType', 'unknown')})")
+    if not parts:
+        return ""
+    return "ATTACHED FILES:\n" + "\n\n".join(parts)
+
+
+async def _maybe_auto_title(
+    db: AsyncIOMotorDatabase,
+    conv_id,
+    history: list[dict],
+) -> None:
+    """Generate a short title after first assistant reply."""
+    if len(history) < 2:
+        return
+    assistant = next((m for m in reversed(history) if m.get("role") == "assistant"), None)
+    user = next((m for m in history if m.get("role") == "user"), None)
+    if not assistant or not user:
+        return
+    title = user.get("content", "")[:48].strip()
+    if assistant.get("content"):
+        snippet = assistant["content"].replace("\n", " ")[:40].strip()
+        if snippet:
+            title = f"{title} — {snippet}"[:72]
+    await db.conversations.update_one(
+        {"_id": parse_object_id(conv_id)},
+        {"$set": {"title": title + ("…" if len(title) >= 70 else ""), "updatedAt": utc_now()}},
+    )
 
 
 async def _resolve_business_context(
@@ -208,6 +441,102 @@ def _parse_channels_and_kpis(markdown: str) -> tuple[list[str], list[str]]:
     return channels[:6], kpis[:6]
 
 
+async def _try_self_knowledge_answer(
+    db: AsyncIOMotorDatabase,
+    *,
+    user: dict,
+    message: str,
+    client_id: str | None,
+) -> tuple[str, list[str], dict] | None:
+    """Honest meta-answers from registry, Brain, and memory — no LLM hallucination."""
+    from app.services.self_knowledge.answers import build_self_knowledge_answer, is_self_knowledge_query
+
+    if not is_self_knowledge_query(message):
+        return None
+    result = await build_self_knowledge_answer(
+        db, user=user, message=message, client_id=client_id
+    )
+    trace = {
+        "mode": "self-knowledge",
+        "finalProvider": "introspection",
+        "finalModel": "registry+brain+memory",
+        "externalCall": False,
+        "feature": "chat",
+        "queryKind": result["queryKind"],
+        "sources": result.get("sources", {}),
+    }
+    return result["reply"], result["toolsUsed"], trace
+
+
+async def _run_chat_agent_if_needed(
+    db: AsyncIOMotorDatabase,
+    *,
+    user: dict,
+    message: str,
+    client_id: str | None,
+    history: list[dict],
+    system_prompt: str | None = None,
+) -> tuple[str | None, list[str], list[dict], dict | None]:
+    """Return (reply, tools_used, proposed_actions, ai_trace) when agent tools apply."""
+    from app.services.ai_agent import (
+        needs_agent_tools,
+        proposals_from_context,
+        run_operations_agent,
+    )
+    from app.services.ai_client_context import prepare_client_ai
+    from app.services.ai_persona import build_assistant_system
+    from app.services.ai_service import agent_tools_available
+    from app.services.ai_settings_service import get_team_ai_settings
+
+    if not needs_agent_tools(message) or not agent_tools_available():
+        return None, [], [], None
+
+    claude_messages = _messages_for_claude(history)
+    if system_prompt:
+        system = system_prompt
+    else:
+        tone = (await get_team_ai_settings(db, user["teamId"])).ai_tone
+        pkg = await prepare_client_ai(db, client_id) if client_id else None
+        system = build_assistant_system(tone, pkg if pkg and pkg.client_id else None)
+
+    result, ctx = await run_operations_agent(
+        db,
+        user=user,
+        messages=claude_messages,
+        default_client_id=client_id,
+        system=system,
+    )
+    proposed = [
+        p.model_dump(by_alias=True, mode="json")
+        for p in await proposals_from_context(db, ctx)
+    ]
+    trace = {
+        "mode": "agent-tools",
+        "finalProvider": result.provider,
+        "finalModel": "tool-use",
+        "externalCall": True,
+        "feature": "chat",
+    }
+    return result.reply, result.tools_used, proposed, trace
+
+
+@router.get("/orchestrator/settings")
+async def orchestrator_settings(
+    user: dict = Depends(get_current_user),
+    db: AsyncIOMotorDatabase = Depends(get_db),
+) -> dict:
+    """Orchestrator thresholds — recall vs escalate, auto-answer features."""
+    from app.services.brain.admin import get_brain_settings
+
+    s = await get_brain_settings(db, user["teamId"])
+    return {
+        "recallThreshold": s.get("confidenceThreshold"),
+        "autoAnswerFeatures": s.get("autoAnswerFeatures"),
+        "brainEnabled": s.get("brainEnabled"),
+        "pipeline": ["recall", "understand", "gather", "compose", "verify", "learn"],
+    }
+
+
 @router.post(
     "/chat",
     response_model=ChatResponse,
@@ -225,19 +554,31 @@ async def chat(
     db: AsyncIOMotorDatabase = Depends(get_db),
 ) -> ChatResponse | StreamingResponse:
     from app.services.ai_usage import enforce_ai_limits, log_ai_call
+    from app.services.ai_persona import build_assistant_system, build_chat_system
+    from app.services.ai_settings_service import get_team_ai_settings
 
     user_oid = _user["_id"]
     now = utc_now()
 
     await enforce_ai_limits(db, _user["teamId"], payload.client_id)
 
+    ai_settings = await get_team_ai_settings(db, _user["teamId"])
+    ai_tone = ai_settings.ai_tone
+
     pkg = (
-        await prepare_client_ai(db, payload.client_id)
+        await prepare_client_ai(
+            db,
+            payload.client_id,
+            include_metrics=False,
+            include_activity=False,
+        )
         if payload.client_id
         else ClientAIPackage.empty()
     )
-    system_prompt = build_client_system(SYS, pkg)
-    ctx_used = pkg.context_used if pkg.client_id else None
+    system_prompt = build_chat_system(ai_tone, pkg)
+    ctx_used = pkg.context_used if payload.client_id else None
+    memories_used: list[dict] = []
+    retrieval_items: list = []
 
     if payload.conversation_id:
         conv = await get_doc_or_404(db.conversations, payload.conversation_id)
@@ -247,6 +588,9 @@ async def chat(
             {
                 "userId": user_oid,
                 "title": title,
+                "kind": "personal" if payload.mode == "novaro-only" else "strategist",
+                "clientId": payload.client_id,
+                "pinned": False,
                 "messages": [],
                 "createdAt": now,
                 "updatedAt": now,
@@ -254,89 +598,371 @@ async def chat(
         )
         conv = await get_doc_or_404(db.conversations, str(insert.inserted_id))
 
-    user_message = Message(role="user", content=payload.message, ts=now)
     history = conv.get("messages", [])
+
+    if payload.regenerate and history:
+        while history and history[-1].get("role") == "assistant":
+            history.pop()
+        if history and history[-1].get("role") == "user":
+            payload = payload.model_copy(update={"message": history[-1].get("content", payload.message)})
+            history.pop()
+    elif payload.edit_resend and payload.message_index is not None:
+        idx = max(0, min(payload.message_index, len(history) - 1))
+        history = history[:idx]
+
+    attach_ctx = await _load_attachment_context(db, payload.attachment_ids)
+    message_body = payload.message
+    if attach_ctx:
+        message_body = f"{payload.message}\n\n{attach_ctx}"
+
+    user_message = Message(role="user", content=message_body, ts=now)
+    if payload.attachment_ids:
+        user_message = Message(
+            role="user",
+            content=message_body,
+            ts=now,
+            attachments=[{"assetId": a} for a in payload.attachment_ids],
+        )
     history.append(user_message.model_dump(by_alias=True, mode="json"))
 
+    # Save user message immediately — survives AI failures and restarts
+    await _persist_conversation_messages(db, conv["_id"], history)
+
+    conv_id_str = str(conv["_id"])
+    system_prompt, memories_used, memory_short_circuit, retrieval_items = await _prepare_chat_memory(
+        db,
+        user=_user,
+        message=payload.message,
+        client_id=payload.client_id,
+        system_prompt=system_prompt,
+        conversation_id=conv_id_str,
+    )
+    from app.services.ai_output import output_guidance_for_message
+
+    system_prompt = f"{system_prompt}\n\n{output_guidance_for_message(payload.message)}".strip()
+    if retrieval_items:
+        from app.services.context_retrieval.assembler import merge_into_context_used
+
+        activity_lines = [
+            f"{item.title}: {item.snippet[:100]}"
+            for item in retrieval_items
+            if item.kind == "activity"
+        ]
+        ctx_used = merge_into_context_used(
+            ctx_used,
+            retrieval_items=retrieval_items,
+            recent_activity=activity_lines[:4] or None,
+        )
+
     claude_messages = _messages_for_claude(history)
+    ai_trace: dict | None = None
 
     if payload.stream:
 
         async def sse_generator():
-            full_reply: list[str] = []
+            nonlocal ai_trace, ctx_used
+            conv_id = conv_id_str
+            yield f"data: {json.dumps({'conversationId': conv_id, 'saved': True})}\n\n"
+            if memories_used:
+                yield f"data: {json.dumps({'memoriesUsed': memories_used})}\n\n"
+
+            full_reply = ""
+            tools_used: list[str] = []
+            proposed_actions: list[dict] = []
             try:
-                from app.config import settings as app_settings
-                from app.services.ai_providers.bedrock import BedrockProvider
-                from app.services.ai_providers.registry import generate_chat_text
+                if memory_short_circuit:
+                    full_reply = memory_short_circuit
+                    yield f"data: {json.dumps({'text': full_reply})}\n\n"
+                elif payload.mode == "novaro-only":
+                    from app.services.novaro_only_chat import (
+                        run_novaro_only_chat,
+                        stream_novaro_only_text,
+                    )
 
-                use_bedrock = (
-                    app_settings.bedrock_prefer_over_claude or not app_settings.anthropic_configured()
-                ) and BedrockProvider().is_available()
-                if use_bedrock:
-                    bedrock = BedrockProvider()
-                    async for chunk in bedrock.stream_messages(
-                        claude_messages, system=system_prompt, max_tokens=1200
-                    ):
-                        full_reply.append(chunk)
-                        yield f"data: {json.dumps({'text': chunk})}\n\n"
+                    if payload.opt_in_full_ai:
+                        yield f"data: {json.dumps({'status': 'Researching with full AI (one-time opt-in)…'})}\n\n"
+                        from app.services.reasoning.pipeline import run_simple_chat
+                        from app.services.novaro_only_chat import store_research_to_brain
+
+                        rr = await run_simple_chat(
+                            db,
+                            message=payload.message,
+                            system=system_prompt,
+                            team_id=_user["teamId"],
+                            client_id=payload.client_id,
+                            user_id=user_oid,
+                            forced_provider=payload.forced_provider,
+                        )
+                        full_reply = rr.reply
+                        ai_trace = rr.trace or {}
+                        entry_id = await store_research_to_brain(
+                            db,
+                            team_id=_user["teamId"],
+                            user_id=user_oid,
+                            question=payload.message,
+                            answer=full_reply,
+                            client_id=payload.client_id,
+                            source_provider=ai_trace.get("finalProvider", ""),
+                            source_model=ai_trace.get("finalModel", ""),
+                        )
+                        ai_trace["researchOptIn"] = True
+                        ai_trace["novaroOnly"] = False
+                        ai_trace["brainStored"] = True
+                        ai_trace["brainKnowledgeId"] = entry_id
+                        ai_trace["recommendedLabel"] = "Researched with full AI · saved to Brain"
+                        yield f"data: {json.dumps({'aiTrace': ai_trace})}\n\n"
+                        yield f"data: {json.dumps({'text': full_reply})}\n\n"
+                    else:
+                        result = await run_novaro_only_chat(
+                            db,
+                            team_id=_user["teamId"],
+                            user_id=user_oid,
+                            message=payload.message,
+                            client_id=payload.client_id,
+                            feature="personal_chat",
+                        )
+                        ai_trace = result.trace
+                        tools_used = result.tools_used
+                        if result.retrieval_items:
+                            from app.services.context_retrieval.assembler import merge_into_context_used
+
+                            ctx_used = merge_into_context_used(
+                                ctx_used,
+                                retrieval_items=result.retrieval_items,
+                            )
+                        yield f"data: {json.dumps({'aiTrace': ai_trace, 'status': 'novaro-only'})}\n\n"
+                        async for chunk in stream_novaro_only_text(result.reply):
+                            full_reply += chunk
+                            yield f"data: {json.dumps({'text': chunk})}\n\n"
                 else:
-                    async for chunk in stream_claude(claude_messages, system=system_prompt):
-                        full_reply.append(chunk)
-                        yield f"data: {json.dumps({'text': chunk})}\n\n"
-            except AIServiceError as exc:
-                yield f"data: {json.dumps({'error': str(exc)})}\n\n"
-                return
+                    from app.services.orchestrator import stream_orchestrator
 
-            assistant = Message(
-                role="assistant",
-                content="".join(full_reply),
-                ts=utc_now(),
+                    async for event in stream_orchestrator(
+                        db,
+                        user=_user,
+                        message=payload.message,
+                        system=system_prompt,
+                        client_id=payload.client_id,
+                        history=history,
+                        forced_provider=payload.forced_provider,
+                        context_used=ctx_used,
+                    ):
+                        if "status" in event:
+                            yield f"data: {json.dumps({'status': event['status']})}\n\n"
+                        elif "aiTrace" in event:
+                            ai_trace = event["aiTrace"]
+                            yield f"data: {json.dumps({'aiTrace': ai_trace})}\n\n"
+                        elif "text" in event:
+                            full_reply += event["text"]
+                            yield f"data: {json.dumps({'text': event['text']})}\n\n"
+                        elif "result" in event:
+                            r = event["result"]
+                            ai_trace = r.trace
+                            tools_used = r.tools_used
+                            proposed_actions = r.proposed_actions
+                            if r.retrieval_items:
+                                from app.services.context_retrieval.assembler import merge_into_context_used
+
+                                ctx_used = merge_into_context_used(
+                                    ctx_used,
+                                    retrieval_items=r.retrieval_items,
+                                )
+            except AIServiceError as exc:
+                logger.warning("All chat providers failed: %s", exc)
+                full_reply = (
+                    "I couldn't reach the AI provider right now. Your message is saved — "
+                    "please try again in a moment."
+                )
+                yield f"data: {json.dumps({'text': full_reply})}\n\n"
+
+            from app.services.ai_output import polish_ai_output
+
+            if full_reply and not memory_short_circuit:
+                full_reply = polish_ai_output(full_reply)
+
+            assistant_msg: dict = Message(role="assistant", content=full_reply, ts=utc_now()).model_dump(
+                by_alias=True, mode="json"
             )
-            history.append(assistant.model_dump(by_alias=True, mode="json"))
-            await db.conversations.update_one(
-                {"_id": parse_object_id(conv["_id"])},
-                {"$set": {"messages": history, "updatedAt": utc_now()}},
+            if ai_trace:
+                assistant_msg["aiTrace"] = ai_trace
+            if tools_used:
+                assistant_msg["toolsUsed"] = tools_used
+            if proposed_actions:
+                assistant_msg["proposedActions"] = proposed_actions
+            if ctx_used:
+                assistant_msg["contextUsed"] = ctx_used.model_dump(by_alias=True, mode="json")
+            if memories_used:
+                assistant_msg["memoriesUsed"] = memories_used
+            history.append(assistant_msg)
+            await _persist_conversation_messages(db, conv_id, history)
+            await _maybe_auto_title(db, conv_id, history)
+            await _capture_chat_memories(
+                db,
+                user=_user,
+                user_message=payload.message,
+                assistant_reply=full_reply,
+                client_id=payload.client_id,
+                conversation_id=conv_id,
+                skip=bool(memory_short_circuit) or payload.mode == "novaro-only",
             )
             await log_ai_call(db, user=_user, client_id=payload.client_id, endpoint="chat")
             ctx_payload = ctx_used.model_dump(by_alias=True, mode="json") if ctx_used else None
-            yield f"data: {json.dumps({'conversationId': conv['_id'], 'done': True, 'contextUsed': ctx_payload})}\n\n"
+            done_payload: dict = {
+                "conversationId": conv_id,
+                "done": True,
+                "contextUsed": ctx_payload,
+                "memoriesUsed": memories_used,
+                "saved": True,
+                "toolsUsed": tools_used,
+                "proposedActions": proposed_actions,
+            }
+            if ai_trace:
+                done_payload["aiTrace"] = ai_trace
+            yield f"data: {json.dumps(done_payload)}\n\n"
 
         return StreamingResponse(sse_generator(), media_type="text/event-stream")
 
+    reply = ""
+    chat_result = None
+    tools_used: list[str] = []
+    proposed_actions: list[dict] = []
     try:
-        from app.services.ai_providers.registry import generate_chat_text
+        if memory_short_circuit:
+            reply = memory_short_circuit
+        elif payload.mode == "novaro-only":
+            from app.services.novaro_only_chat import run_novaro_only_chat
 
-        chat_result = await generate_chat_text(
-            claude_messages,
-            system=system_prompt,
-            max_tokens=1200,
-        )
-        reply = chat_result.text
+            if payload.opt_in_full_ai:
+                from app.services.reasoning.pipeline import run_simple_chat
+                from app.services.novaro_only_chat import store_research_to_brain
+
+                rr = await run_simple_chat(
+                    db,
+                    message=payload.message,
+                    system=system_prompt,
+                    team_id=_user["teamId"],
+                    client_id=payload.client_id,
+                    user_id=user_oid,
+                    forced_provider=payload.forced_provider,
+                )
+                reply = rr.reply
+                ai_trace = rr.trace or {}
+                entry_id = await store_research_to_brain(
+                    db,
+                    team_id=_user["teamId"],
+                    user_id=user_oid,
+                    question=payload.message,
+                    answer=reply,
+                    client_id=payload.client_id,
+                    source_provider=ai_trace.get("finalProvider", ""),
+                    source_model=ai_trace.get("finalModel", ""),
+                )
+                ai_trace["researchOptIn"] = True
+                ai_trace["novaroOnly"] = False
+                ai_trace["brainStored"] = True
+                ai_trace["brainKnowledgeId"] = entry_id
+            else:
+                result = await run_novaro_only_chat(
+                    db,
+                    team_id=_user["teamId"],
+                    user_id=user_oid,
+                    message=payload.message,
+                    client_id=payload.client_id,
+                    feature="personal_chat",
+                )
+                reply = result.reply
+                ai_trace = result.trace
+                tools_used = result.tools_used
+                if result.retrieval_items:
+                    from app.services.context_retrieval.assembler import merge_into_context_used
+
+                    ctx_used = merge_into_context_used(
+                        ctx_used,
+                        retrieval_items=result.retrieval_items,
+                    )
+        else:
+            from app.services.orchestrator import run_orchestrator
+
+            orch = await run_orchestrator(
+                db,
+                user=_user,
+                message=payload.message,
+                system=system_prompt,
+                client_id=payload.client_id,
+                history=history,
+                forced_provider=payload.forced_provider,
+                context_used=ctx_used,
+            )
+            reply = orch.reply
+            ai_trace = orch.trace
+            tools_used = orch.tools_used
+            proposed_actions = orch.proposed_actions
+            if orch.retrieval_items:
+                from app.services.context_retrieval.assembler import merge_into_context_used
+
+                ctx_used = merge_into_context_used(
+                    ctx_used,
+                    retrieval_items=orch.retrieval_items,
+                )
+            chat_result = type(
+                "ChatResult",
+                (),
+                {
+                    "provider": ai_trace.get("finalProvider"),
+                    "model": ai_trace.get("finalModel"),
+                    "input_tokens": 0,
+                    "output_tokens": 0,
+                },
+            )()
     except AIServiceError as exc:
-        raise _ai_http_error(exc) from exc
+        reply = (
+            "I couldn't reach the AI provider right now. Your message is saved — "
+            "please try again in a moment."
+        )
+        logger.warning("Chat reply failed, saved user message only: %s", exc)
+
+    from app.services.ai_output import polish_ai_output
+
+    if reply and not memory_short_circuit:
+        reply = polish_ai_output(reply)
 
     from app.services.ai_settings_service import log_model_call
 
-    await log_model_call(
-        db,
-        team_id=_user.get("teamId"),
-        client_id=payload.client_id,
-        feature="chat",
-        mode="aws-first" if chat_result.provider == "bedrock" else "claude-only",
-        provider=chat_result.provider,
-        model=chat_result.model,
-        input_tokens=chat_result.input_tokens,
-        output_tokens=chat_result.output_tokens,
-        stage="final",
-        user_id=_user.get("_id"),
+    if chat_result:
+        await log_model_call(
+            db,
+            team_id=_user.get("teamId"),
+            client_id=payload.client_id,
+            feature="chat",
+            mode=ai_trace.get("mode", "claude-only") if ai_trace else "claude-only",
+            provider=chat_result.provider,
+            model=chat_result.model,
+            input_tokens=chat_result.input_tokens,
+            output_tokens=chat_result.output_tokens,
+            stage="final",
+            user_id=_user.get("_id"),
+        )
+
+    assistant_msg: dict = Message(role="assistant", content=reply, ts=utc_now()).model_dump(
+        by_alias=True, mode="json"
     )
+    if ai_trace:
+        assistant_msg["aiTrace"] = ai_trace
+    if tools_used:
+        assistant_msg["toolsUsed"] = tools_used
+    if memories_used:
+        assistant_msg["memoriesUsed"] = memories_used
+    history.append(assistant_msg)
 
-    assistant = Message(role="assistant", content=reply, ts=utc_now())
-    history.append(assistant.model_dump(by_alias=True, mode="json"))
-
-    await db.conversations.update_one(
-        {"_id": parse_object_id(conv["_id"])},
-        {"$set": {"messages": history, "updatedAt": utc_now()}},
+    await _persist_conversation_messages(db, conv["_id"], history)
+    await _capture_chat_memories(
+        db,
+        user=_user,
+        user_message=payload.message,
+        assistant_reply=reply,
+        client_id=payload.client_id,
+        conversation_id=conv_id_str,
+        skip=bool(memory_short_circuit) or payload.mode == "novaro-only",
     )
     await log_ai_call(db, user=_user, client_id=payload.client_id, endpoint="chat")
 
@@ -345,6 +971,9 @@ async def chat(
         reply=reply,
         messages=[Message.model_validate(m) for m in history],
         contextUsed=ctx_used,
+        memoriesUsed=memories_used,
+        toolsUsed=tools_used,
+        proposedActions=proposed_actions,
     )
 
 
@@ -679,7 +1308,7 @@ async def summarize_contact(
         "Be specific for Indian SMB context (WhatsApp, local language, ₹ budgets)."
     )
     try:
-        data, ctx_used = await client_aware_json(
+        data, ctx_used, _guardrails = await client_aware_json(
             db,
             str(contact["clientId"]),
             ROLE_CRM,
@@ -695,6 +1324,67 @@ async def summarize_contact(
 
     return ContactSummarizeResponse(
         contactId=payload.contact_id,
+        summary=summary,
+        nextStep=next_step,
+        contextUsed=ctx_used,
+    )
+
+
+@router.post("/crm/summarize-deal", response_model=DealSummarizeResponse)
+async def summarize_deal(
+    payload: DealSummarizeRequest,
+    _user: dict = Depends(require_role("member")),
+    db: AsyncIOMotorDatabase = Depends(get_db),
+) -> DealSummarizeResponse:
+    """Summarize a CRM deal and suggest the next step."""
+    deal = await get_doc_or_404(db.deals, payload.deal_id)
+    contact_name = ""
+    contact_id = deal.get("contactId")
+    if contact_id:
+        contact = await db.contacts.find_one({"_id": contact_id})
+        contact_name = contact.get("name", "") if contact else ""
+    activities_block = "No linked contact activity."
+    if contact_id:
+        activities = (
+            await db.activities.find({"contactId": contact_id})
+            .sort("at", -1)
+            .limit(10)
+            .to_list(10)
+        )
+        if activities:
+            activities_block = "\n".join(
+                f"- [{a.get('type', 'note').upper()}] {a.get('at', '')}: {a.get('body', '')[:180]}"
+                for a in activities
+            )
+    user_prompt = (
+        f"Deal: {deal.get('title')}\n"
+        f"Value: ₹{deal.get('value', 0):,.0f} | Stage: {deal.get('stage')} | "
+        f"Probability: {deal.get('probability', 0)}% | Status: {deal.get('status')}\n"
+        f"Expected close: {deal.get('expectedClose', 'TBD')}\n"
+        f"Contact: {contact_name or 'None linked'}\n"
+        f"Lost reason: {deal.get('lostReason') or '—'}\n\n"
+        f"Recent contact activity:\n{activities_block}\n\n"
+        "Return JSON only:\n"
+        '{"summary":"2-3 sentence deal summary","nextStep":"one concrete next action for the rep"}\n'
+        "Flag risk if deal is stalling. Be specific for Indian agency SMB context."
+    )
+    try:
+        data, ctx_used, _guardrails = await client_aware_json(
+            db,
+            str(deal["clientId"]),
+            ROLE_CRM,
+            user_prompt,
+            max_tokens=800,
+            feature="crm_summarize",
+            user=_user,
+        )
+        summary = data.get("summary", "Unable to summarize.")
+        next_step = data.get("nextStep", data.get("next_step", "Schedule a follow-up call."))
+    except AIServiceError as exc:
+        raise _ai_http_error(exc) from exc
+
+    return DealSummarizeResponse(
+        dealId=payload.deal_id,
         summary=summary,
         nextStep=next_step,
         contextUsed=ctx_used,
@@ -747,7 +1437,7 @@ async def deals_at_risk(
         "Be specific: WhatsApp follow-ups, proposal revisions, discount caps in ₹."
     )
     try:
-        data, ctx_used = await client_aware_json(
+        data, ctx_used, _guardrails = await client_aware_json(
             db,
             payload.client_id,
             ROLE_CRM,
@@ -815,7 +1505,7 @@ async def write_form_copy(
         '"submitButton":"...","consentText":"DPDP-compliant consent under India DPDP Act 2023"}\n'
     )
     try:
-        data, ctx_used = await client_aware_json(
+        data, ctx_used, _guardrails = await client_aware_json(
             db,
             payload.client_id,
             ROLE_COPY,
@@ -861,7 +1551,7 @@ async def write_landing_page_copy(
         '{"blocks":[{"type":"hero","props":{"headline":"...","subheadline":"...","ctaText":"..."}}]}'
     )
     try:
-        data, ctx_used = await client_aware_json(
+        data, ctx_used, _guardrails = await client_aware_json(
             db,
             payload.client_id,
             ROLE_COPY,
@@ -953,7 +1643,7 @@ async def write_email(
         "Reference client offerings and USPs. Use {{name}} for personalization."
     )
     try:
-        data, ctx_used = await client_aware_json(
+        data, ctx_used, guardrails = await client_aware_json(
             db,
             payload.client_id,
             ROLE_EMAIL,
@@ -964,11 +1654,23 @@ async def write_email(
         )
         blocks = data.get("blocks", [])
         html = compile_blocks_to_html(blocks) if blocks else ""
+        from app.services.ai_guardrails.runner import run_guardrails_on_output
+
+        guardrails = await run_guardrails_on_output(
+            db,
+            team_id=_user["teamId"],
+            feature="email",
+            output_text=f"{data.get('subject', '')}\n{html}\n{json.dumps(blocks, default=str)}",
+            client_id=payload.client_id,
+            context_used=ctx_used,
+            content_type="email",
+        )
         return EmailWriteResponse(
             subject=data.get("subject", "Update from Novaro"),
             blocks=blocks,
             html=html,
             contextUsed=ctx_used,
+            guardrails=guardrails,
         )
     except AIServiceError as exc:
         raise _ai_http_error(exc) from exc
@@ -988,7 +1690,7 @@ async def subject_line_variants(
         "Keep under 60 chars. Indian English OK. No spammy ALL CAPS."
     )
     try:
-        data, ctx_used = await client_aware_json(
+        data, ctx_used, _guardrails = await client_aware_json(
             db,
             payload.client_id,
             ROLE_EMAIL,
@@ -1152,7 +1854,7 @@ async def generate_week_posts(
         "Captions ready to publish, India-aware, emojis OK."
     )
     try:
-        data, ctx_used = await client_aware_json(
+        data, ctx_used, _guardrails = await client_aware_json(
             db,
             payload.client_id,
             ROLE_SOCIAL,
@@ -1226,7 +1928,7 @@ async def reply_to_comment(
         "Max 280 chars. Indian English OK."
     )
     try:
-        data, ctx_used = await client_aware_json(
+        data, ctx_used, _guardrails = await client_aware_json(
             db,
             payload.client_id,
             ROLE_SOCIAL_COMMUNITY,
@@ -1292,7 +1994,7 @@ async def studio_generate(
 ) -> StudioGenerateResponse:
     role, user_prompt = await _studio_user_prompt(db, payload)
     try:
-        data, ctx_used = await client_aware_json(
+        data, ctx_used, _guardrails = await client_aware_json(
             db,
             payload.client_id,
             role,
@@ -1361,11 +2063,19 @@ async def studio_generate_image(
         result = await generate_client_image(
             db,
             client_id=payload.client_id,
-            brief=payload.brief or "On-brand social media image",
+            brief=payload.brief or payload.prompt or "On-brand social media image",
             team_id=user["teamId"],
             user_id=user.get("_id"),
             width=payload.width,
             height=payload.height,
+            negative_prompt=payload.negative_prompt,
+            style=payload.style,
+            seed=payload.seed,
+            variation_count=payload.variation_count,
+            brand_overlay=payload.brand_overlay,
+            skip_enhance=payload.skip_enhance or bool(payload.prompt),
+            upscale=payload.upscale,
+            premium=payload.premium,
         )
     except AIServiceError as exc:
         raise _ai_http_error(exc) from exc
@@ -1394,7 +2104,7 @@ async def suggest_keywords(
         '{"keywords":[{"keyword":"...","volume":1200,"difficulty":"medium","intent":"commercial"}]}'
     )
     try:
-        data, ctx_used = await client_aware_json(
+        data, ctx_used, _guardrails = await client_aware_json(
             db,
             payload.client_id,
             ROLE_SEO,
@@ -1425,7 +2135,7 @@ async def write_gbp_post(
         '{"summary":"...","callToAction":"LEARN_MORE","variants":["alt 1","alt 2"]}'
     )
     try:
-        data, ctx_used = await client_aware_json(
+        data, ctx_used, _guardrails = await client_aware_json(
             db,
             payload.client_id,
             ROLE_GBP,
@@ -1488,7 +2198,7 @@ async def optimize_ads(
     )
 
     try:
-        data, ctx_used = await client_aware_json(
+        data, ctx_used, _guardrails = await client_aware_json(
             db,
             payload.client_id,
             ROLE_ADS,
@@ -1863,7 +2573,7 @@ async def lead_score_rationale(
         f"Source: {contact.get('source', '')}\n\n"
         'Return JSON: {"rationale":"why this score","factors":["factor1","factor2"]}'
     )
-    data, _ = await client_aware_json(
+    data, _, _guardrails = await client_aware_json(
         db, payload.client_id, ROLE_CRM, prompt, max_tokens=400,
         feature="lead_score_rationale", user=user,
     )

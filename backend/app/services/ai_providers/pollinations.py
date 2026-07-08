@@ -22,11 +22,18 @@ class PollinationsProvider(ImageProvider):
         *,
         width: int = 1024,
         height: int = 1024,
+        seed: int | None = None,
+        negative_prompt: str = "",
+        **kwargs: object,
     ) -> ImageGenerateResult:
         url = (
             f"https://image.pollinations.ai/prompt/{quote(prompt[:800])}"
             f"?width={width}&height={height}&nologo=true"
         )
+        if seed is not None:
+            url += f"&seed={seed}"
+        if negative_prompt:
+            url += f"&negative={quote(negative_prompt[:200])}"
         async with httpx.AsyncClient(timeout=120, follow_redirects=True) as client:
             for attempt in range(2):
                 try:

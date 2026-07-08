@@ -24,6 +24,7 @@ class MockImageProvider(ImageProvider):
         *,
         width: int = 1024,
         height: int = 1024,
+        **kwargs: object,
     ) -> ImageGenerateResult:
         return ImageGenerateResult(
             image_bytes=_PLACEHOLDER_PNG,

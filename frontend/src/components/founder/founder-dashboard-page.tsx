@@ -234,6 +234,28 @@ export function FounderDashboardPage() {
                       render: (r) => <RagBadge score={r.healthScore} />,
                     },
                     {
+                      key: "churn",
+                      header: "Churn risk",
+                      render: (r) =>
+                        r.churnRiskPct != null ? (
+                          <span
+                            className={cn(
+                              "tabular-nums text-xs font-medium",
+                              r.churnRiskPct >= 60
+                                ? "text-status-red"
+                                : r.churnRiskPct >= 35
+                                  ? "text-status-amber"
+                                  : "text-text-secondary"
+                            )}
+                            title={r.churnReasons?.join("; ")}
+                          >
+                            {r.churnRiskPct}% est.
+                          </span>
+                        ) : (
+                          "—"
+                        ),
+                    },
+                    {
                       key: "pipeline",
                       header: "Pipeline",
                       render: (r) => (

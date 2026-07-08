@@ -28,6 +28,10 @@ def build_invoice_html(
     due_or_valid: datetime,
     notes: str = "",
     status: str = "",
+    logo_url: str = "",
+    accent_color: str = "#2a6bff",
+    footer_product: str = "",
+    footer_support: str = "",
 ) -> str:
     rows = ""
     for item in items:
@@ -41,12 +45,23 @@ def build_invoice_html(
 
     date_label = "Due date" if doc_type == "Invoice" else "Valid until"
     date_str = due_or_valid.strftime("%d %b %Y") if due_or_valid else "—"
+    accent = escape(accent_color)
+    logo_block = ""
+    if logo_url:
+        logo_block = f'<img src="{escape(logo_url)}" alt="" style="max-height:48px;margin-bottom:12px;" />'
+
+    footer = ""
+    if footer_product or footer_support:
+        parts = [escape(footer_product)] if footer_product else []
+        if footer_support:
+            parts.append(f"Support: {escape(footer_support)}")
+        footer = f'<p class="meta" style="margin-top:32px;text-align:center;">{" · ".join(parts)}</p>'
 
     return f"""<!DOCTYPE html>
 <html><head><meta charset="utf-8"/>
 <style>
   body {{ font-family: Helvetica, Arial, sans-serif; color: #1a1a2e; margin: 40px; }}
-  h1 {{ color: #2a6bff; margin-bottom: 4px; }}
+  h1 {{ color: {accent}; margin-bottom: 4px; }}
   table {{ width: 100%; border-collapse: collapse; margin-top: 24px; }}
   th, td {{ border-bottom: 1px solid #e0e0e0; padding: 8px; text-align: left; }}
   th {{ background: #f5f7ff; font-size: 12px; text-transform: uppercase; }}
@@ -55,6 +70,7 @@ def build_invoice_html(
   .total-row {{ font-weight: bold; font-size: 16px; }}
   .meta {{ color: #666; font-size: 13px; }}
 </style></head><body>
+  {logo_block}
   <h1>{escape(doc_type)}</h1>
   <p class="meta">{escape(number)} · {escape(status.title()) if status else ''}</p>
   <p><strong>{escape(business_name)}</strong><br/>Bill to: {escape(contact_name)}</p>
@@ -69,6 +85,7 @@ def build_invoice_html(
     <tr class="total-row"><td>Total</td><td style="text-align:right">{_inr(amount, currency)}</td></tr>
   </table>
   {f'<p class="meta" style="margin-top:24px">{escape(notes)}</p>' if notes else ''}
+  {footer}
 </body></html>"""
 
 

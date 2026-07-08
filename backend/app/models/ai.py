@@ -2,6 +2,7 @@ from typing import Literal
 
 from pydantic import Field, model_validator
 
+from app.models.ai_guardrails import GuardrailReport
 from app.models.common import MongoModel, ObjectIdStr
 from app.models.conversation import Message
 from app.models.strategy import StrategyRead
@@ -9,6 +10,16 @@ from app.models.strategy import StrategyRead
 ContentDay = Literal["MON", "TUE", "WED", "THU", "FRI", "SAT", "SUN"]
 ContentPlatform = Literal["ig", "fb", "wa", "google"]
 InsightType = Literal["good", "warn", "act"]
+
+
+class ContextRetrievalItem(MongoModel):
+    """A single retrieved snippet shown in the context-used expander."""
+
+    kind: str = "brain"  # brain | memory | activity | metrics | profile
+    title: str = ""
+    snippet: str = ""
+    relevance: float = 0.0
+    source_id: str | None = Field(default=None, alias="sourceId")
 
 
 class ContextUsedSummary(MongoModel):
@@ -26,6 +37,8 @@ class ContextUsedSummary(MongoModel):
     goals: list[str] = Field(default_factory=list)
     priority_channels: list[str] = Field(default_factory=list, alias="priorityChannels")
     asset_descriptions: list[str] = Field(default_factory=list, alias="assetDescriptions")
+    retrieval_items: list[ContextRetrievalItem] = Field(default_factory=list, alias="retrievalItems")
+    recent_activity: list[str] = Field(default_factory=list, alias="recentActivity")
 
 
 # --- Chat ---
@@ -36,6 +49,13 @@ class ChatRequest(MongoModel):
     message: str = Field(min_length=1, max_length=8000)
     client_id: str | None = Field(default=None, alias="clientId")
     stream: bool = False
+    forced_provider: str | None = Field(default=None, alias="forcedProvider")
+    attachment_ids: list[str] = Field(default_factory=list, alias="attachmentIds")
+    regenerate: bool = False
+    edit_resend: bool = Field(default=False, alias="editResend")
+    message_index: int | None = Field(default=None, alias="messageIndex")
+    mode: Literal["standard", "novaro-only"] = "standard"
+    opt_in_full_ai: bool = Field(default=False, alias="optInFullAi")
 
 
 class ChatResponse(MongoModel):
@@ -43,6 +63,9 @@ class ChatResponse(MongoModel):
     reply: str
     messages: list[Message]
     context_used: ContextUsedSummary | None = Field(default=None, alias="contextUsed")
+    memories_used: list[dict] = Field(default_factory=list, alias="memoriesUsed")
+    tools_used: list[str] = Field(default_factory=list, alias="toolsUsed")
+    proposed_actions: list[dict] = Field(default_factory=list, alias="proposedActions")
 
 
 # --- Strategy ---
@@ -168,6 +191,17 @@ class ContactSummarizeResponse(MongoModel):
     context_used: ContextUsedSummary | None = Field(default=None, alias="contextUsed")
 
 
+class DealSummarizeRequest(MongoModel):
+    deal_id: str = Field(alias="dealId")
+
+
+class DealSummarizeResponse(MongoModel):
+    deal_id: str = Field(alias="dealId")
+    summary: str
+    next_step: str = Field(alias="nextStep")
+    context_used: ContextUsedSummary | None = Field(default=None, alias="contextUsed")
+
+
 # --- CRM deals at risk ---
 
 
@@ -260,6 +294,7 @@ class EmailWriteResponse(MongoModel):
     blocks: list[dict[str, object]] = Field(default_factory=list)
     html: str = ""
     context_used: ContextUsedSummary | None = Field(default=None, alias="contextUsed")
+    guardrails: GuardrailReport | None = None
 
 
 class SubjectLinesRequest(MongoModel):
@@ -362,6 +397,16 @@ class StudioGenerateRequest(MongoModel):
     platform: str = "ig"
     tone: str = ""
     long_form: str = Field(default="", alias="longForm")
+    forced_provider: str = Field(default="auto", alias="forcedProvider")
+
+
+class StudioCompareRequest(MongoModel):
+    client_id: str = Field(alias="clientId")
+    kind: str = "social_caption"
+    topic: str
+    context: str = ""
+    platform: str = "ig"
+    providers: list[str] = Field(default_factory=lambda: ["groq", "gemini", "bedrock"])
 
 
 class StudioGenerateResponse(MongoModel):
@@ -369,13 +414,67 @@ class StudioGenerateResponse(MongoModel):
     output: str
     variants: list[str] = Field(default_factory=list)
     context_used: ContextUsedSummary | None = Field(default=None, alias="contextUsed")
+    model_provider: str = Field(default="", alias="modelProvider")
+    model: str = ""
+    history_id: str = Field(default="", alias="historyId")
+    ai_trace: dict = Field(default_factory=dict, alias="aiTrace")
+    recommended_label: str = Field(default="", alias="recommendedLabel")
+    recommended_reason: str = Field(default="", alias="recommendedReason")
+
+
+class StudioQuickEditRequest(MongoModel):
+    client_id: str = Field(alias="clientId")
+    text: str
+    action: str  # shorter | longer | change_tone | translate_hi | translate_gu
+    tone: str = ""
+    target_lang: str = Field(default="", alias="targetLang")
+
+
+class StudioQuickEditResponse(MongoModel):
+    output: str
+    variants: list[str] = Field(default_factory=list)
+    model_provider: str = Field(default="", alias="modelProvider")
+    model: str = ""
+    action: str = ""
+
+
+class StudioEnhancePromptRequest(MongoModel):
+    client_id: str = Field(alias="clientId")
+    brief: str
+    style: str = ""
+
+
+class StudioEnhancePromptResponse(MongoModel):
+    prompt: str
+    negative_prompt: str = Field(default="", alias="negativePrompt")
+    model_provider: str = Field(default="", alias="modelProvider")
+    model: str = ""
 
 
 class StudioImageGenerateRequest(MongoModel):
     client_id: str = Field(alias="clientId")
     brief: str = ""
+    prompt: str = ""
     width: int = 1024
     height: int = 1024
+    aspect_ratio: str = Field(default="", alias="aspectRatio")
+    negative_prompt: str = Field(default="", alias="negativePrompt")
+    style: str = ""
+    seed: int | None = None
+    variation_count: int = Field(default=1, alias="variationCount")
+    brand_overlay: bool = Field(default=False, alias="brandOverlay")
+    skip_enhance: bool = Field(default=False, alias="skipEnhance")
+    upscale: bool = False
+    premium: bool = Field(default=False, description="HD/premium — routes hero shots to paid models first")
+
+
+class StudioImageItem(MongoModel):
+    asset_id: str = Field(alias="assetId")
+    url: str
+    thumbnail_url: str = Field(default="", alias="thumbnailUrl")
+    caption: str = ""
+    alt_text: str = Field(default="", alias="altText")
+    seed: int | None = None
 
 
 class StudioImageGenerateResponse(MongoModel):
@@ -385,10 +484,59 @@ class StudioImageGenerateResponse(MongoModel):
     caption: str = ""
     alt_text: str = Field(default="", alias="altText")
     image_prompt: str = Field(default="", alias="imagePrompt")
+    negative_prompt: str = Field(default="", alias="negativePrompt")
     image_provider: str = Field(default="", alias="imageProvider")
     provider_attempts: list[dict[str, object]] = Field(default_factory=list, alias="providerAttempts")
+    images: list[StudioImageItem] = Field(default_factory=list)
+    history_id: str = Field(default="", alias="historyId")
     trace: dict = Field(default_factory=dict)
     context_used: ContextUsedSummary | None = Field(default=None, alias="contextUsed")
+
+
+class StudioVideoGenerateRequest(MongoModel):
+    client_id: str = Field(alias="clientId")
+    prompt: str
+    duration: int = Field(default=5, ge=3, le=10)
+    aspect_ratio: str = Field(default="16:9", alias="aspectRatio")
+
+
+class StudioVideoGenerateResponse(MongoModel):
+    asset_id: str = Field(alias="assetId")
+    url: str
+    thumbnail_url: str = Field(default="", alias="thumbnailUrl")
+    video_provider: str = Field(default="", alias="videoProvider")
+    provider_attempts: list[dict[str, object]] = Field(default_factory=list, alias="providerAttempts")
+    history_id: str = Field(default="", alias="historyId")
+
+
+class StudioSendToRequest(MongoModel):
+    client_id: str = Field(alias="clientId")
+    destination: str  # email | social | calendar
+    content: str
+    asset_ids: list[str] = Field(default_factory=list, alias="assetIds")
+
+
+class StudioBatchRequest(MongoModel):
+    client_id: str = Field(alias="clientId")
+    topics: list[str]
+    platform: str = "ig"
+
+
+class StudioExportTextRequest(MongoModel):
+    content: str
+    fmt: str = "txt"
+
+
+class StudioTemplateSaveRequest(MongoModel):
+    client_id: str = Field(alias="clientId")
+    name: str
+    kind: str
+    settings: dict[str, object] = Field(default_factory=dict)
+
+
+class StudioZipRequest(MongoModel):
+    asset_ids: list[str] = Field(default_factory=list, alias="assetIds")
+    fmt: str = Field(default="png", pattern="^(png|jpg|webp)$")
 
 
 # --- SEO AI ---

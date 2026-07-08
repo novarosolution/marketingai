@@ -47,12 +47,17 @@ class RateLimitMiddleware(BaseHTTPMiddleware):
             return await call_next(request)
 
         path = request.url.path
-        if path in ("/health", "/docs", "/openapi.json", "/redoc"):
+        if path in ("/health", "/health/integrations", "/docs", "/openapi.json", "/redoc"):
             return await call_next(request)
 
         ip = self._client_ip(request)
-        is_auth = path.startswith("/api/auth/login") or path.startswith(
-            "/api/auth/register"
+        if settings.env == "dev" and ip in {"127.0.0.1", "::1", "localhost", "unknown"}:
+            return await call_next(request)
+
+        is_auth = path.startswith("/api/auth/") and (
+            path.endswith("/login")
+            or path.endswith("/register")
+            or path.endswith("/refresh")
         )
         limit = self.auth_limit if is_auth else self.default_limit
         key = f"{ip}:{'auth' if is_auth else 'api'}"

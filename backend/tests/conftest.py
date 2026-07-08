@@ -26,9 +26,30 @@ TEST_USER = {
 
 
 @pytest.fixture(autouse=True)
+def disable_bedrock_prefer_by_default(monkeypatch):
+    """Keep legacy cascade tests stable; opt-in to AWS-first in dedicated tests."""
+    from app.config import settings
+
+    monkeypatch.setattr(settings, "bedrock_prefer_over_claude", False)
+
+
+@pytest.fixture(autouse=True)
+def disable_brain_by_default(monkeypatch):
+    """Keep legacy cascade tests stable; brain tests opt in."""
+    from app.config import settings
+
+    monkeypatch.setattr(settings, "brain_enabled", False)
+
+
+@pytest.fixture(autouse=True)
 def mock_billing_limits():
     """Skip SaaS usage limits in router tests unless explicitly testing billing."""
-    with patch("app.services.billing.check_usage_limits", new_callable=AsyncMock):
+    with (
+        patch("app.services.billing.check_usage_limits", new_callable=AsyncMock),
+        patch("app.services.billing.check_client_resource_limits", new_callable=AsyncMock),
+        patch("app.services.sub_account_usage.check_sub_account_limit", new_callable=AsyncMock),
+        patch("app.services.sub_account_usage.sub_account_id_for_client", new_callable=AsyncMock, return_value=None),
+    ):
         yield
 
 

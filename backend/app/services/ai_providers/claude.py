@@ -4,7 +4,7 @@ from __future__ import annotations
 
 from app.config import settings
 from app.services.ai_providers.base import TextGenerateResult, TextProvider
-from app.services.ai_service import AIServiceError, async_call_claude
+from app.services.ai_service import AIServiceError, async_call_claude, claude_invoke_available
 
 
 class ClaudeProvider(TextProvider):
@@ -12,7 +12,7 @@ class ClaudeProvider(TextProvider):
     tier = "premium"
 
     def is_available(self) -> bool:
-        return settings.anthropic_configured()
+        return claude_invoke_available()
 
     async def generate_text(
         self,

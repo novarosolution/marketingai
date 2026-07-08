@@ -7,10 +7,11 @@ import logging
 from typing import Type
 
 from app.services.ai_providers.base import ImageGenerateResult, TextGenerateResult, TextProvider
-from app.services.ai_providers.bedrock import BedrockProvider
+from app.services.ai_providers.bedrock import BedrockProvider, bedrock_invoke_available
 from app.services.ai_providers.bedrock_image import BedrockImageProvider
 from app.services.ai_providers.claude import ClaudeProvider
 from app.services.ai_providers.cloudflare import CloudflareProvider
+from app.services.ai_providers.fal_image import FalImageProvider
 from app.services.ai_providers.gemini import GeminiProvider
 from app.services.ai_providers.groq import GroqProvider
 from app.services.ai_providers.huggingface import HuggingFaceProvider
@@ -33,12 +34,83 @@ TEXT_PROVIDER_CLASSES: dict[str, Type[TextProvider]] = {
 DEFAULT_FREE_TEXT_ORDER = ["bedrock", "groq", "gemini", "huggingface_text", "openrouter"]
 FREE_TEXT_CHAIN = [TEXT_PROVIDER_CLASSES[n] for n in DEFAULT_FREE_TEXT_ORDER]
 PREMIUM_TEXT = ClaudeProvider
-IMAGE_CHAIN = [BedrockImageProvider, PollinationsProvider, HuggingFaceProvider, CloudflareProvider]
+IMAGE_CHAIN = [PollinationsProvider, HuggingFaceProvider, CloudflareProvider]
+
+_PREMIUM_IMAGE = (FalImageProvider, BedrockImageProvider)
+_STANDARD_BEST = (CloudflareProvider, FalImageProvider, BedrockImageProvider)
+_FALLBACK_IMAGE = (PollinationsProvider, HuggingFaceProvider, CloudflareProvider)
+
+
+def build_image_chain(*, premium: bool = False) -> list[Type[ImageProvider]]:
+    """
+    Image render chain (text models never render — they craft prompts only):
+    premium/HD: paid (Fal/Bedrock) → Pollinations → HF FLUX → Cloudflare
+    standard: best configured → Pollinations → HF FLUX → Cloudflare
+    Pollinations is always included — keyless reliable fallback.
+    """
+    chain: list[Type[ImageProvider]] = []
+    seen: set[str] = set()
+
+    def _add(cls: Type[ImageProvider], *, force: bool = False) -> None:
+        name = cls().name
+        if name in seen:
+            return
+        if force or cls().is_available() or cls is PollinationsProvider:
+            chain.append(cls)
+            seen.add(name)
+
+    if premium:
+        for cls in _PREMIUM_IMAGE:
+            _add(cls)
+    else:
+        for cls in _STANDARD_BEST:
+            _add(cls)
+    for cls in _FALLBACK_IMAGE:
+        _add(cls, force=cls is PollinationsProvider)
+    return chain or [PollinationsProvider]
+
+
+def default_free_text_provider_order() -> list[str]:
+    """Groq/Gemini first unless Bedrock is explicitly preferred."""
+    from app.config import settings
+
+    free = ["groq", "gemini", "huggingface_text", "openrouter"]
+    if bedrock_invoke_available():
+        if settings.bedrock_prefer_over_claude:
+            return ["bedrock", *free]
+        return [*free, "bedrock"]
+    return free
+
+
+def normalize_provider_order(order: list[str]) -> list[str]:
+    """Drop blocked Bedrock; move it last when not preferred."""
+    from app.config import settings
+
+    seen: set[str] = set()
+    deduped: list[str] = []
+    for name in order:
+        if name in seen:
+            continue
+        if name == "bedrock" and not bedrock_invoke_available():
+            continue
+        deduped.append(name)
+        seen.add(name)
+
+    if not deduped:
+        return default_free_text_provider_order()
+
+    if settings.bedrock_prefer_over_claude:
+        return deduped
+
+    without_bedrock = [p for p in deduped if p != "bedrock"]
+    if bedrock_invoke_available() and "bedrock" in deduped:
+        return without_bedrock + ["bedrock"]
+    return without_bedrock or default_free_text_provider_order()
 
 
 def build_free_text_chain(order: list[str] | None = None) -> list[Type[TextProvider]]:
     """Resolve provider order from team settings with sensible defaults."""
-    names = order or DEFAULT_FREE_TEXT_ORDER
+    names = order or default_free_text_provider_order()
     chain: list[Type[TextProvider]] = []
     seen: set[str] = set()
     for name in names:
@@ -46,7 +118,7 @@ def build_free_text_chain(order: list[str] | None = None) -> list[Type[TextProvi
         if cls and name not in seen:
             chain.append(cls)
             seen.add(name)
-    for name in DEFAULT_FREE_TEXT_ORDER:
+    for name in default_free_text_provider_order():
         cls = TEXT_PROVIDER_CLASSES.get(name)
         if cls and name not in seen:
             chain.append(cls)
@@ -174,7 +246,7 @@ async def generate_chat_text(
 ) -> TextGenerateResult:
     from app.config import settings
 
-    if settings.bedrock_prefer_over_claude or not settings.anthropic_configured():
+    if settings.bedrock_prefer_over_claude:
         bedrock = BedrockProvider()
         if bedrock.is_available():
             try:
@@ -182,18 +254,18 @@ async def generate_chat_text(
                     messages, system=system, max_tokens=max_tokens
                 )
             except AIServiceError:
-                if not settings.anthropic_configured():
-                    raise
+                pass
     claude = ClaudeProvider()
     if claude.is_available():
-        # Flatten to single prompt for ClaudeProvider interface
         user_parts = [m["content"] for m in messages if m.get("role") == "user"]
         prompt = user_parts[-1] if user_parts else ""
-        return await claude.generate_text(prompt, system=system, max_tokens=max_tokens)
-    bedrock = BedrockProvider()
-    if bedrock.is_available():
-        return await bedrock.generate_from_messages(messages, system=system, max_tokens=max_tokens)
-    return await _try_text_providers(FREE_TEXT_CHAIN, "Continue the conversation.", system=system, max_tokens=max_tokens)
+        try:
+            return await claude.generate_text(prompt, system=system, max_tokens=max_tokens)
+        except AIServiceError:
+            pass
+    return await _try_text_providers(
+        build_free_text_chain(), "Continue the conversation.", system=system, max_tokens=max_tokens
+    )
 
 
 def _humanize_image_error(provider: str, exc: Exception) -> str:
@@ -217,12 +289,20 @@ async def generate_image_with_fallback(
     *,
     width: int = 1024,
     height: int = 1024,
+    seed: int | None = None,
+    negative_prompt: str = "",
+    premium: bool = False,
 ) -> ImageGenerateResult:
-    """Try Bedrock → Pollinations → HF → Cloudflare. Never silent mock."""
+    """Try best available → Pollinations → HF FLUX → Cloudflare. Never silent mock."""
     attempts: list[dict[str, object]] = []
     last_err: AIServiceError | None = None
+    extra: dict[str, object] = {}
+    if seed is not None:
+        extra["seed"] = seed
+    if negative_prompt:
+        extra["negative_prompt"] = negative_prompt
 
-    for cls in IMAGE_CHAIN:
+    for cls in build_image_chain(premium=premium):
         provider = cls()
         name = provider.name
         if not provider.is_available():
@@ -230,7 +310,7 @@ async def generate_image_with_fallback(
             continue
         try:
             result = await asyncio.wait_for(
-                provider.generate_image(prompt, width=width, height=height),
+                provider.generate_image(prompt, width=width, height=height, **extra),
                 timeout=130.0,
             )
             if len(result.image_bytes) < 1000:

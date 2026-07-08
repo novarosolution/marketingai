@@ -7,11 +7,10 @@ type IconProps = { className?: string };
 function Svg({ className, children }: { className?: string; children: React.ReactNode }) {
   return (
     <svg
-      className={cn("h-4 w-4 shrink-0 opacity-80", className)}
+      className={cn("h-[1.125rem] w-[1.125rem] shrink-0 stroke-[1.65]", className)}
       fill="none"
       viewBox="0 0 24 24"
       stroke="currentColor"
-      strokeWidth={1.75}
       aria-hidden
     >
       {children}

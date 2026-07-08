@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import re
 from datetime import date
 from html import escape
 from typing import Any
@@ -37,7 +38,9 @@ def _build_html(
     kpis = overview["kpis"]
     deltas = overview["deltas"]
     wl = white_label or {}
-    brand_name = wl.get("brandName") or "Novaro AI"
+    from app.services.agency_branding_service import default_product_name
+
+    brand_name = wl.get("brandName") or default_product_name()
     accent = wl.get("accentColor") or "#2a6bff"
 
     def delta_cell(key: str) -> str:
@@ -241,8 +244,64 @@ async def build_report_html(
 def html_to_pdf(html: str) -> bytes:
     try:
         from weasyprint import HTML  # noqa: PLC0415
+
+        return HTML(string=html).write_pdf()
     except ImportError as exc:
         raise RuntimeError(
             "WeasyPrint is not installed. Run: pip install weasyprint"
         ) from exc
-    return HTML(string=html).write_pdf()
+    except OSError:
+        return _minimal_text_pdf(_strip_html(html))
+
+
+def _strip_html(html: str) -> str:
+    text = re.sub(r"<(script|style)[^>]*>[\s\S]*?</\1>", "", html, flags=re.I)
+    text = re.sub(r"<br\s*/?>", "\n", text, flags=re.I)
+    text = re.sub(r"</?(p|div|h[1-6]|li|tr)[^>]*>", "\n", text, flags=re.I)
+    text = re.sub(r"<[^>]+>", "", text)
+    text = re.sub(r"\n{3,}", "\n\n", text)
+    return text.strip()
+
+
+def _minimal_text_pdf(text: str, *, max_lines: int = 80) -> bytes:
+    """Fallback PDF when WeasyPrint system libraries are unavailable."""
+    lines = text.split("\n")[:max_lines]
+    content_lines = ["BT", "/F1 10 Tf", "50 750 Td", "14 TL"]
+    for i, line in enumerate(lines):
+        safe = line.replace("\\", "\\\\").replace("(", "\\(").replace(")", "\\)")
+        if len(safe) > 100:
+            safe = safe[:97] + "..."
+        prefix = "T* " if i else ""
+        content_lines.append(f"{prefix}({safe}) Tj")
+    content_lines.append("ET")
+    stream = "\n".join(content_lines).encode("latin-1", errors="replace")
+    objects: list[bytes] = []
+    objects.append(b"1 0 obj<< /Type /Catalog /Pages 2 0 R >>endobj\n")
+    objects.append(b"2 0 obj<< /Type /Pages /Kids [3 0 R] /Count 1 >>endobj\n")
+    objects.append(
+        b"3 0 obj<< /Type /Page /Parent 2 0 R /MediaBox [0 0 612 792] "
+        b"/Contents 4 0 R /Resources << /Font << /F1 5 0 R >> >> >>endobj\n"
+    )
+    objects.append(
+        f"4 0 obj<< /Length {len(stream)} >>stream\n".encode()
+        + stream
+        + b"\nendstream\nendobj\n"
+    )
+    objects.append(
+        b"5 0 obj<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica >>endobj\n"
+    )
+    header = b"%PDF-1.4\n"
+    body = b""
+    offsets = [0]
+    for obj in objects:
+        offsets.append(len(header) + len(body))
+        body += obj
+    xref_offset = len(header) + len(body)
+    xref = f"xref\n0 {len(offsets)}\n0000000000 65535 f \n"
+    for off in offsets[1:]:
+        xref += f"{off:010d} 00000 n \n"
+    trailer = (
+        f"trailer<< /Size {len(offsets)} /Root 1 0 R >>\n"
+        f"startxref\n{xref_offset}\n%%EOF"
+    )
+    return header + body + xref.encode() + trailer.encode()

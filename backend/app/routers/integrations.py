@@ -21,7 +21,7 @@ from app.utils.crud import get_doc_or_404, parse_object_id, serialize_doc
 
 router = APIRouter(prefix="/integrations", tags=["integrations"])
 
-Provider = Literal["meta", "google_ads", "ga4"]
+Provider = Literal["meta", "google_ads", "ga4", "google_business"]
 
 CONNECT_HANDLERS = {
     "meta": meta_ads.begin_connect,
@@ -104,6 +104,35 @@ async def disconnect_integration(
         client_id=str(doc.get("clientId", "")),
         meta={"provider": doc.get("provider")},
     )
+
+
+@router.get("/google_business/connect")
+async def connect_google_business(
+    client_id: str = Query(..., alias="clientId"),
+    db: AsyncIOMotorDatabase = Depends(get_db),
+    _user: dict = Depends(require_role("manager")),
+) -> RedirectResponse:
+    from app.services.google_oauth import begin_gbp_connect
+
+    url = await begin_gbp_connect(db, client_id)
+    return RedirectResponse(url)
+
+
+@router.get("/google_business/callback")
+async def google_business_callback(
+    code: str = Query(...),
+    state: str = Query(...),
+    db: AsyncIOMotorDatabase = Depends(get_db),
+) -> RedirectResponse:
+    from app.services.google_oauth import handle_gbp_callback
+
+    result = await handle_gbp_callback(db, code=code, state=state)
+    client_id = result.get("clientId", "")
+    redirect = (
+        f"{settings.frontend_origin}/settings"
+        f"?tab=integrations&clientId={client_id}&connected=google_business"
+    )
+    return RedirectResponse(redirect)
 
 
 @router.get("/{provider}/connect")

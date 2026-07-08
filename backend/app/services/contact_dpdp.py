@@ -71,6 +71,11 @@ async def erase_contact_data(
     await db.activities.delete_many({"contactId": cid})
     await db.messages.delete_many({"contactId": cid})
     await db.workflow_enrollments.delete_many({"contactId": cid})
+
+    anon = {"contactId": None, "contactName": "[erased]", "contactEmail": "[erased]"}
+    await db.deals.update_many({"contactId": cid}, {"$set": anon, "$unset": {"contactPhone": ""}})
+    await db.invoices.update_many({"contactId": cid}, {"$set": anon})
+
     await db.contacts.delete_one({"_id": cid})
 
     await db.audit_logs.insert_one(

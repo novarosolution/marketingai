@@ -1705,13 +1705,68 @@ async def seed() -> None:
             {
                 "userId": founder_id,
                 "clientId": str(client_ids[0]),
+                "type": "approval",
+                "title": "Approval needed: Festive offer post",
+                "body": "AI draft ready — review before scheduling",
+                "link": "/approvals",
+                "read": False,
+                "emailSent": False,
+                "createdAt": now - timedelta(minutes=12),
+            },
+            {
+                "userId": founder_id,
+                "clientId": str(client_ids[0]),
+                "type": "deal_at_risk",
+                "title": "Deal at risk: Acme Corp retainer",
+                "body": "No activity in 14 days · ₹2.4L weighted",
+                "link": "/deals",
+                "read": False,
+                "emailSent": False,
+                "createdAt": now - timedelta(hours=1),
+            },
+            {
+                "userId": founder_id,
+                "clientId": str(client_ids[0]),
+                "type": "message",
+                "title": "New WhatsApp from Rajesh Kumar",
+                "body": "Can you share the revised proposal today?",
+                "link": "/inbox",
+                "read": False,
+                "emailSent": False,
+                "createdAt": now - timedelta(hours=2),
+            },
+            {
+                "userId": founder_id,
+                "clientId": str(client_ids[0]),
+                "type": "reminder",
+                "title": "Reminder: Client call in 30 min",
+                "body": "GreenLeaf Organics — quarterly review",
+                "link": "/appointments",
+                "read": False,
+                "emailSent": False,
+                "createdAt": now - timedelta(hours=3),
+            },
+            {
+                "userId": founder_id,
+                "clientId": str(client_ids[0]),
+                "type": "system",
+                "title": "Meta Ads sync completed",
+                "body": "Campaign data refreshed for all connected accounts",
+                "link": "/settings?tab=integrations",
+                "read": False,
+                "emailSent": False,
+                "createdAt": now - timedelta(hours=5),
+            },
+            {
+                "userId": founder_id,
+                "clientId": str(client_ids[0]),
                 "type": "mention",
                 "title": "Sneha Reddy mentioned you",
                 "body": "Client asked for revised proposal",
                 "link": "/tasks",
-                "read": False,
+                "read": True,
                 "emailSent": False,
-                "createdAt": now - timedelta(hours=2),
+                "createdAt": now - timedelta(days=1),
             },
             {
                 "userId": user_ids[1],
@@ -1719,7 +1774,7 @@ async def seed() -> None:
                 "type": "approval",
                 "title": "Approval needed: Festive offer post",
                 "body": "Please approve before scheduling",
-                "link": "/tasks",
+                "link": "/approvals",
                 "read": False,
                 "emailSent": False,
                 "createdAt": now - timedelta(hours=4),
@@ -1737,7 +1792,7 @@ async def seed() -> None:
             },
         ]
     )
-    print(f"  Tasks: {task_count}, comments: 4, approvals: 2, notifications: 3")
+    print(f"  Tasks: {task_count}, comments: 4, approvals: 2, notifications: 8")
 
     from app.services.lead_scoring import ensure_default_config
 

@@ -173,6 +173,8 @@ export interface ClientHealthRow {
   lastActivityAt?: string | null;
   subAccountId?: string;
   subAccountName?: string;
+  churnRiskPct?: number;
+  churnReasons?: string[];
 }
 
 export interface FounderDashboard {
@@ -360,6 +362,14 @@ export interface BriefingPlanB {
   expectedImpact: string;
 }
 
+export interface ContextRetrievalItem {
+  kind?: string;
+  title?: string;
+  snippet?: string;
+  relevance?: number;
+  sourceId?: string | null;
+}
+
 export interface ContextUsedSummary {
   clientId?: string | null;
   brandName?: string;
@@ -373,6 +383,8 @@ export interface ContextUsedSummary {
   goals?: string[];
   priorityChannels?: string[];
   assetDescriptions?: string[];
+  retrievalItems?: ContextRetrievalItem[];
+  recentActivity?: string[];
 }
 
 export interface BriefingRead {
@@ -388,6 +400,60 @@ export interface BriefingRead {
   createdAt: string;
 }
 
+export interface CommandCenterBriefing {
+  greeting: string;
+  summary: string;
+  wins: string[];
+  risks: string[];
+  topActions: { rank: number; title: string; detail?: string; clientId?: string; clientName?: string; href?: string }[];
+  briefingDate?: string;
+  generatedAt?: string;
+  refreshed?: boolean;
+}
+
+export interface AttentionItem {
+  id: string;
+  kind: string;
+  priority: number;
+  clientId: string;
+  clientName: string;
+  title: string;
+  reason?: string;
+  actionType: string;
+  actionHref?: string;
+  actionLabel?: string;
+  proposalId?: string;
+  opportunityId?: string;
+  dealId?: string;
+  snoozed?: boolean;
+  dismissed?: boolean;
+}
+
+export interface ProactiveSuggestion {
+  id: string;
+  clientId: string;
+  clientName: string;
+  title: string;
+  reasoning?: string;
+  kind?: string;
+  actionLabel?: string;
+  opportunityId?: string;
+  proposalId?: string;
+}
+
+export interface CommandCenterResponse {
+  briefing: CommandCenterBriefing;
+  attention: AttentionItem[];
+  suggestions: ProactiveSuggestion[];
+  kpis: { label: string; value: string; delta?: number | null; trend?: string }[];
+  clientHealth: { clientId: string; clientName: string; healthScore: number; rag: "green" | "amber" | "red"; leadsDelta?: number | null }[];
+  scheduledToday: { clientId: string; clientName: string; title: string; channel?: string; scheduledAt?: string }[];
+  layout: { cardOrder?: string[]; hiddenCards?: string[]; dismissedIds?: string[]; snoozedUntil?: Record<string, string> };
+  role: string;
+  clientCount: number;
+  generatedAt?: string;
+}
+
 export interface ProposedActionSummary {
   _id: string;
   kind: string;
@@ -401,6 +467,135 @@ export interface AssistantCommandResponse {
   reply: string;
   proposedActions: ProposedActionSummary[];
   toolsUsed: string[];
+}
+
+export type PredictionKind =
+  | "lead_score"
+  | "deal"
+  | "churn"
+  | "send_time"
+  | "ad_forecast";
+
+export interface DraftActionSuggestion {
+  proposalKind: string;
+  label: string;
+  payload: Record<string, unknown>;
+}
+
+export interface PredictionBase {
+  kind: PredictionKind;
+  isEstimate: boolean;
+  confidence: "low" | "medium" | "high";
+  score?: number;
+  reasons: string[];
+  patternSummary?: string;
+  recommendation?: string;
+  suggestedAction?: DraftActionSuggestion;
+  entityId?: string;
+  entityLabel?: string;
+  clientId?: string;
+  meta?: Record<string, unknown>;
+}
+
+export interface LeadScorePrediction extends PredictionBase {
+  kind: "lead_score";
+  currentScore: number;
+  predictiveScore: number;
+}
+
+export interface DealPredictionItem extends PredictionBase {
+  kind: "deal";
+  winProbability: number;
+  atRisk: boolean;
+  dealTitle: string;
+  dealValue: number;
+  stage: string;
+}
+
+export interface DealsPredictionResponse {
+  items: DealPredictionItem[];
+  isEstimate: boolean;
+}
+
+export interface ChurnPrediction extends PredictionBase {
+  kind: "churn";
+  churnRiskPct: number;
+}
+
+export interface SendTimeWindow {
+  dayOfWeek: string;
+  hourStart: number;
+  hourEnd: number;
+  score: number;
+  audience: string;
+}
+
+export interface SendTimePrediction extends PredictionBase {
+  kind: "send_time";
+  channel: "email" | "social";
+  windows: SendTimeWindow[];
+  timezone: string;
+}
+
+export interface AdForecastItem {
+  entityType: string;
+  entityId: string;
+  name: string;
+  pacingStatus: string;
+  pacingPct: number;
+  forecastSpend7d: number;
+  dailyBudget: number;
+  reasons: string[];
+}
+
+export interface AdForecastPrediction extends PredictionBase {
+  kind: "ad_forecast";
+  campaigns: AdForecastItem[];
+  totalForecastSpend7d: number;
+}
+
+export interface DraftActionResponse {
+  proposalId: string;
+  label: string;
+  kind: string;
+  status: string;
+}
+
+export type GuardrailCheckKind = "fact_check" | "brand_safety" | "hallucination" | "compliance";
+
+export interface GuardrailIssue {
+  kind: GuardrailCheckKind;
+  severity: "warn" | "block";
+  message: string;
+  fixHint?: string;
+  excerpt?: string;
+}
+
+export interface GuardrailReport {
+  passed: boolean;
+  isEstimate: boolean;
+  requiresReview: boolean;
+  issues: GuardrailIssue[];
+  checksRun: GuardrailCheckKind[];
+  summary: string;
+}
+
+export interface GuardrailFixResponse {
+  text: string;
+  guardrails: GuardrailReport;
+  approvalNote: string;
+}
+
+export interface GuardrailChecksConfig {
+  factCheck: boolean;
+  brandSafety: boolean;
+  hallucination: boolean;
+  compliance: boolean;
+}
+
+export interface GuardrailFeatureConfig {
+  enabled: boolean;
+  checks: GuardrailChecksConfig;
 }
 
 export interface AIProposalAction {
@@ -427,7 +622,10 @@ export interface ChatMessage {
   content: string;
   ts?: string;
   contextUsed?: ContextUsedSummary | null;
+  memoriesUsed?: MemoryRecallItem[];
   aiTrace?: AITrace | null;
+  toolsUsed?: string[];
+  proposedActions?: ProposedActionSummary[];
 }
 
 export interface Conversation {
@@ -437,6 +635,9 @@ export interface Conversation {
   messages: ChatMessage[];
   createdAt: string;
   updatedAt: string;
+  pinned?: boolean;
+  kind?: string;
+  clientId?: string;
 }
 
 export interface CampaignBrief {
@@ -538,6 +739,7 @@ export interface TimeseriesResponse {
   metric: string;
   range: RangeKey;
   series: TimeseriesPoint[];
+  priorSeries?: TimeseriesPoint[];
 }
 
 export interface Insight {
@@ -662,6 +864,13 @@ export interface ImportPreview {
 
 export interface ContactSummarizeResponse {
   contactId: string;
+  summary: string;
+  nextStep: string;
+  contextUsed?: ContextUsedSummary | null;
+}
+
+export interface DealSummarizeResponse {
+  dealId: string;
   summary: string;
   nextStep: string;
   contextUsed?: ContextUsedSummary | null;
@@ -965,6 +1174,7 @@ export interface EmailWriteResponse {
   blocks: EmailBlock[];
   html: string;
   contextUsed?: ContextUsedSummary | null;
+  guardrails?: GuardrailReport | null;
 }
 
 export interface SubjectLinesResponse {
@@ -1261,6 +1471,15 @@ export interface StudioImageGenerateResponse {
   historyId?: string;
   trace?: AITrace | null;
   contextUsed?: ContextUsedSummary | null;
+}
+
+export interface StudioVideoGenerateResponse {
+  assetId: string;
+  url: string;
+  thumbnailUrl?: string;
+  videoProvider: string;
+  providerAttempts?: ImageProviderAttempt[];
+  historyId?: string;
 }
 
 export interface StudioHistoryItem {
@@ -1699,10 +1918,25 @@ export interface NotificationPrefs {
   emailBriefing: boolean;
   emailApprovals: boolean;
   inAppAll: boolean;
+  inAppApprovals?: boolean;
+  inAppDealsAtRisk?: boolean;
+  inAppMessages?: boolean;
+  inAppReminders?: boolean;
+  inAppSystem?: boolean;
+  inAppMentions?: boolean;
+  inAppTasks?: boolean;
   digestDaily: boolean;
+  pushEnabled?: boolean;
+  pushApprovals?: boolean;
+  pushDealsAtRisk?: boolean;
+  pushMessages?: boolean;
+  pushAppointments?: boolean;
+  pushBriefing?: boolean;
 }
 
 export type CascadeMode = "draft+finalize" | "claude-only" | "free-only";
+
+export type AITonePreset = "balanced" | "sharp" | "warm" | "formal";
 
 export interface AISettings {
   monthlyClaudeTokenBudget: number;
@@ -1710,6 +1944,59 @@ export interface AISettings {
   featureModes: Record<string, CascadeMode>;
   freeTextProviderOrder: string[];
   featureProviderOverrides?: Record<string, string>;
+  guardrailsEnabled?: boolean;
+  guardrailFeatures?: Record<string, GuardrailFeatureConfig>;
+  aiTone?: AITonePreset;
+}
+
+export interface PromptVersionStats {
+  total: number;
+  accepted: number;
+  edited: number;
+  rejected: number;
+  acceptanceRate: number;
+  editRate: number;
+}
+
+export interface AIPromptVersion {
+  id: string;
+  _id?: string;
+  feature: string;
+  version: number;
+  label: string;
+  template: string;
+  status: string;
+  stats: PromptVersionStats;
+  parentVersionId?: string;
+  improvementNotes?: string;
+  createdAt?: string;
+}
+
+export interface AIPromptABTest {
+  id: string;
+  _id?: string;
+  feature: string;
+  status: string;
+  controlVersionId: string;
+  challengerVersionId: string;
+  controlStats: PromptVersionStats;
+  challengerStats: PromptVersionStats;
+  winner?: string | null;
+  startedAt?: string;
+  endedAt?: string | null;
+}
+
+export interface AIPromptFeatureSummary {
+  feature: string;
+  featureLabel: string;
+  liveVersion?: AIPromptVersion | null;
+  versions: AIPromptVersion[];
+  activeAbTest?: AIPromptABTest | null;
+}
+
+export interface AIPromptDashboard {
+  features: AIPromptFeatureSummary[];
+  lowAcceptanceThreshold: number;
 }
 
 export interface AITrace {
@@ -1727,6 +2014,252 @@ export interface AITrace {
   recommendedReason?: string;
   cached?: boolean;
   budgetUsedPct?: number;
+  /** Novaro Brain — confidence when answered from stored knowledge */
+  brainConfidence?: number;
+  brainSources?: { entryId?: string; type?: string; title?: string; url?: string }[];
+  brainRoute?: string;
+  brainInteractionId?: string;
+  brainKnowledgeId?: string;
+  brainStored?: boolean;
+  externalCall?: boolean;
+  webResearchUsed?: boolean;
+  /** Personal Novaro-only chat */
+  novaroOnly?: boolean;
+  unknown?: boolean;
+  offers?: ("teach" | "research")[];
+  researchOptIn?: boolean;
+  composed?: boolean;
+  localCompose?: boolean;
+  /** Unified orchestrator path */
+  orchestrator?: boolean;
+  orchestratorPath?: string;
+  orchestratorSteps?: OrchestratorStep[];
+  intent?: string;
+  /** Reasoning router — simple (fast) vs complex (plan + verify) */
+  reasoningPath?: string;
+  complexity?: string;
+  planStepCount?: number;
+  selfCheckFlags?: string[];
+  guardrailsPassed?: boolean;
+  webSources?: { title?: string; url?: string; date?: string; type?: string }[];
+  webFromCache?: boolean;
+  webQueriesRun?: string[];
+  timeSensitive?: boolean;
+  freshUntil?: string;
+}
+
+export interface OrchestratorStep {
+  step: string;
+  status?: string;
+  detail?: string;
+  intent?: string;
+  confidence?: number;
+  draftProvider?: string;
+  finalProvider?: string;
+  provider?: string;
+  web?: boolean;
+  image?: boolean;
+  tools?: string[];
+  stored?: boolean;
+  knowledgeId?: string;
+  issues?: number;
+}
+
+export interface BrainStats {
+  totalInteractions: number;
+  brainAnswered: number;
+  brainPct: number;
+  externalCallsSaved: number;
+  knowledgeEntries: number;
+  avgConfidence?: number;
+  externalCalls?: number;
+  feedbackCount?: number;
+  avgAcceptanceRate?: number;
+}
+
+export interface BrainDashboardStats extends BrainStats {
+  trend: { date: string; brainPct: number; total: number }[];
+  coverageByTask: { taskType: string; count: number }[];
+  lowConfidenceGaps: { feature: string; escalations: number }[];
+  staleWebEntries: number;
+  needsReview: number;
+  estimatedSavingsInr: number;
+  acceptanceRates?: BrainAcceptanceRate[];
+  avgAcceptanceRate?: number;
+  feedbackCount?: number;
+}
+
+export interface MemoryRecallItem {
+  _id: string;
+  content: string;
+  scope: "user" | "client" | "agency";
+  source?: "chat" | "explicit" | "inferred" | "action";
+  importance?: number;
+  pinned?: boolean;
+  clientId?: string | null;
+}
+
+export interface MemoryEntry {
+  _id: string;
+  content: string;
+  scope: "user" | "client" | "agency";
+  source: "chat" | "explicit" | "inferred" | "action";
+  importance: number;
+  confidence: number;
+  pinned: boolean;
+  status: "active" | "archived" | "deleted";
+  clientId?: string | null;
+  userId?: string | null;
+  useCount: number;
+  lastUsedAt?: string | null;
+  conflictWith?: string | null;
+  createdAt?: string;
+  updatedAt?: string;
+}
+
+export interface MemoryListResponse {
+  items: MemoryEntry[];
+  total: number;
+  page: number;
+  pageSize: number;
+  conflicts?: { memoryA: MemoryEntry; memoryB: MemoryEntry }[];
+}
+
+export interface BrainKnowledgeEntry {
+  _id: string;
+  question: string;
+  answer?: string;
+  answerPreview?: string;
+  kind: string;
+  kindLabel?: string;
+  taskType?: string;
+  clientId?: string | null;
+  clientName?: string;
+  sourceProvider?: string;
+  sourceModel?: string;
+  sourceMode?: string;
+  quality: string;
+  qualityLabel?: string;
+  status: string;
+  confidence?: number;
+  reuseCount?: number;
+  rating?: number;
+  pinned?: boolean;
+  verified?: boolean;
+  excludeFromAuto?: boolean;
+  needsReview?: boolean;
+  stale?: boolean;
+  freshUntil?: string | null;
+  sources?: { type?: string; title?: string; url?: string }[];
+  tags?: string[];
+  lastUsedAt?: string | null;
+  createdAt?: string;
+  updatedAt?: string;
+  editHistory?: { previousAnswer?: string; editedAt?: string; note?: string }[];
+  reuses?: { interactionId: string; feature: string; prompt: string; route: string; createdAt?: string }[];
+}
+
+export interface BrainSettings {
+  confidenceThreshold: number;
+  autoAnswerFeatures: string[];
+  brainEnabled: boolean;
+}
+
+export interface BrainDocument {
+  id: string;
+  _id?: string;
+  filename: string;
+  mimeType?: string;
+  fileSize?: number;
+  sourceType: string;
+  scope: "global" | "client";
+  clientId?: string | null;
+  chunkCount: number;
+  documentDate?: string | null;
+  status: string;
+  excludeFromRag?: boolean;
+  ingestedAt?: string | null;
+  reindexedAt?: string | null;
+}
+
+export interface BrainConflictPair {
+  score: number;
+  entryA: BrainKnowledgeEntry;
+  entryB: BrainKnowledgeEntry;
+}
+
+export type UserAction = "accepted" | "edited" | "rejected" | "discarded" | "variant_chosen" | "none";
+
+export interface BrainAcceptanceRate {
+  feature: string;
+  provider: string;
+  model: string;
+  accepted: number;
+  rejected: number;
+  edited: number;
+  total: number;
+  acceptanceRate: number;
+}
+
+export interface BrainAnalyticsSummary {
+  knowledgeEntries: number;
+  brainPct: number;
+  escalatedPct: number;
+  brainAnswered: number;
+  externalEscalated: number;
+  externalCallsSaved: number;
+  externalCalls: number;
+  estimatedSavingsInr: number;
+  avgAcceptanceRate: number;
+  totalInteractions: number;
+  feedbackCount: number;
+}
+
+export interface BrainAnalyticsTrendPoint {
+  date: string;
+  knowledgeEntries: number;
+  brainPct: number;
+  brainAnswered: number;
+  externalEscalated: number;
+  externalCallsSaved: number;
+  totalInteractions: number;
+  estimatedSavingsInr: number;
+}
+
+export interface BrainAnalyticsLatencyRow {
+  source: string;
+  route: string;
+  avgLatencyMs: number;
+  count: number;
+}
+
+export interface BrainAnalyticsGap {
+  feature: string;
+  escalations: number;
+  escalationPct: number;
+}
+
+export interface BrainAnalyticsClientRow {
+  clientId: string | null;
+  clientName: string;
+  interactions: number;
+  brainPct: number;
+  knowledgeEntries: number;
+  estimatedSavingsInr: number;
+}
+
+export interface BrainAnalyticsResponse {
+  range: RangeKey;
+  dateFrom: string;
+  dateTo: string;
+  clientId: string | null;
+  summary: BrainAnalyticsSummary;
+  trend: BrainAnalyticsTrendPoint[];
+  acceptanceByFeature: BrainAcceptanceRate[];
+  acceptanceByModel: BrainAcceptanceRate[];
+  latencyBySource: BrainAnalyticsLatencyRow[];
+  knowledgeGaps: BrainAnalyticsGap[];
+  byClient: BrainAnalyticsClientRow[];
 }
 
 export interface AICompareResult {

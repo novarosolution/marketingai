@@ -6,6 +6,7 @@ import {
   useContext,
   useEffect,
   useMemo,
+  useRef,
   useState,
 } from "react";
 import { useRouter } from "next/navigation";
@@ -18,9 +19,23 @@ import type {
   AssistantCommandResponse,
   Paginated,
 } from "@/lib/types";
-import { Markdown } from "@/components/ui/markdown";
+import { AiAnswerBody } from "@/components/ai/ai-answer-body";
+import { AiFeedbackBar } from "@/components/ai/ai-feedback-bar";
+import { AiToolsUsed } from "@/components/ai/ai-tools-used";
 import { cn } from "@/lib/cn";
-import { allNavItems } from "@/lib/nav";
+import {
+  filterPages,
+  filterQuickActions,
+  useGlobalSearch,
+  type SearchResultItem,
+} from "@/hooks/use-global-search";
+import { pushRecentSearch, readRecentSearches } from "@/lib/search-recent";
+import { SUGGESTED_PAGES } from "@/lib/quick-actions";
+
+type PaletteRow = SearchResultItem & {
+  groupId: string;
+  groupLabel: string;
+};
 
 type PaletteContextValue = {
   open: boolean;
@@ -45,7 +60,6 @@ export function CommandPaletteProvider({ children }: { children: React.ReactNode
         e.preventDefault();
         setOpen((o) => !o);
       }
-      if (e.key === "Escape") setOpen(false);
     }
     document.addEventListener("keydown", onKey);
     return () => document.removeEventListener("keydown", onKey);
@@ -67,13 +81,78 @@ function CommandPaletteDialog({
   onClose: () => void;
 }) {
   const router = useRouter();
-  const { clientId } = useClient();
+  const { clientId, setClientId } = useClient();
   const { toast } = useToast();
   const queryClient = useQueryClient();
   const [query, setQuery] = useState("");
-  const [mode, setMode] = useState<"commands" | "assistant">("commands");
+  const [activeIndex, setActiveIndex] = useState(0);
+  const [recent, setRecent] = useState<SearchResultItem[]>([]);
+  const [mode, setMode] = useState<"search" | "assistant">("search");
   const [reply, setReply] = useState<string | null>(null);
+  const [lastAskPrompt, setLastAskPrompt] = useState("");
+  const [toolsUsed, setToolsUsed] = useState<string[]>([]);
   const [proposals, setProposals] = useState<AssistantCommandResponse["proposedActions"]>([]);
+  const listRef = useRef<HTMLDivElement>(null);
+
+  const q = query.trim();
+  const globalQ = useGlobalSearch(q, open && mode === "search");
+  const pageItems = useMemo(() => filterPages(q), [q]);
+  const actionItems = useMemo(() => filterQuickActions(q), [q]);
+
+  const grouped = useMemo(() => {
+    const sections: { id: string; label: string; items: SearchResultItem[] }[] = [];
+
+    if (!q && recent.length) {
+      sections.push({ id: "recent", label: "Recent", items: recent });
+    }
+
+    if (actionItems.length) {
+      sections.push({ id: "actions", label: "Quick actions", items: actionItems });
+    }
+
+    if (!q) {
+      sections.push({
+        id: "suggested",
+        label: "Suggested",
+        items: SUGGESTED_PAGES.map((p) => ({
+          id: p.href,
+          label: p.label,
+          subtitle: p.hint,
+          href: p.href,
+        })),
+      });
+    }
+
+    if (pageItems.length) {
+      sections.push({ id: "pages", label: "Pages", items: pageItems });
+    }
+
+    for (const g of globalQ.data ?? []) {
+      if (g.items.length) sections.push(g);
+    }
+
+    return sections;
+  }, [actionItems, globalQ.data, pageItems, q, recent]);
+
+  const flatRows: PaletteRow[] = useMemo(
+    () =>
+      grouped.flatMap((g) =>
+        g.items.map((item) => ({
+          ...item,
+          groupId: g.id,
+          groupLabel: g.label,
+        }))
+      ),
+    [grouped]
+  );
+
+  useEffect(() => {
+    setActiveIndex(0);
+  }, [q, grouped.length]);
+
+  useEffect(() => {
+    if (open) setRecent(readRecentSearches());
+  }, [open]);
 
   const { data: pendingProposals } = useQuery({
     queryKey: ["ai-proposals", clientId],
@@ -83,7 +162,7 @@ function CommandPaletteDialog({
       });
       return data.items;
     },
-    enabled: open && !!clientId,
+    enabled: open && !!clientId && !q,
   });
 
   const ask = useMutation({
@@ -97,12 +176,10 @@ function CommandPaletteDialog({
     onSuccess: (data) => {
       setReply(data.reply);
       setProposals(data.proposedActions);
+      setToolsUsed(data.toolsUsed ?? []);
       queryClient.invalidateQueries({ queryKey: ["ai-proposals"] });
       if (data.proposedActions.length) {
-        toast(
-          `${data.proposedActions.length} action(s) awaiting your approval`,
-          "success"
-        );
+        toast(`${data.proposedActions.length} action(s) awaiting approval`, "success");
       }
     },
     onError: (e) => toast(getErrorMessage(e), "error"),
@@ -114,45 +191,85 @@ function CommandPaletteDialog({
     },
     onSuccess: () => {
       queryClient.invalidateQueries({ queryKey: ["ai-proposals"] });
-      toast("Approved — review and execute when ready", "success");
+      toast("Approved", "success");
     },
     onError: (e) => toast(getErrorMessage(e), "error"),
   });
 
-  const filteredNav = useMemo(() => {
-    const q = query.trim().toLowerCase();
-    const items = allNavItems();
-    if (!q) return items;
-    return items.filter((n) => n.label.toLowerCase().includes(q));
-  }, [query]);
-
-  const quickPrompts = useMemo(
-    () =>
-      [
-        "Why did leads drop this week?",
-        "Create a WhatsApp broadcast for weekend offer",
-        "Build a funnel for lead capture",
-        "Summarize performance vs last month",
-      ].filter((p) => !query || p.toLowerCase().includes(query.toLowerCase())),
-    [query]
-  );
-
   const reset = useCallback(() => {
     setQuery("");
-    setMode("commands");
+    setMode("search");
     setReply(null);
     setProposals([]);
+    setActiveIndex(0);
   }, []);
 
   useEffect(() => {
     if (!open) reset();
   }, [open, reset]);
 
+  const runRow = useCallback(
+    (row: PaletteRow) => {
+      if (row.meta?.requiresClient === "1" && !clientId) {
+        toast("Select a client first", "error");
+        router.push("/clients");
+        onClose();
+        return;
+      }
+      if (row.meta?.clientId) {
+        setClientId(row.meta.clientId);
+      }
+      pushRecentSearch({
+        id: row.id,
+        group: row.groupId,
+        label: row.label,
+        subtitle: row.subtitle,
+        href: row.href,
+      });
+      router.push(row.href);
+      onClose();
+    },
+    [clientId, onClose, router, setClientId, toast]
+  );
+
+  const handleKeyDown = (e: React.KeyboardEvent) => {
+    if (e.key === "ArrowDown") {
+      e.preventDefault();
+      setActiveIndex((i) => Math.min(i + 1, Math.max(flatRows.length - 1, 0)));
+    } else if (e.key === "ArrowUp") {
+      e.preventDefault();
+      setActiveIndex((i) => Math.max(i - 1, 0));
+    } else if (e.key === "Enter") {
+      e.preventDefault();
+      if (flatRows[activeIndex]) {
+        runRow(flatRows[activeIndex]);
+        return;
+      }
+      if (q.startsWith("?") || q.startsWith("ask ")) {
+        const prompt = q.replace(/^\?\s*/, "").replace(/^ask\s+/i, "").trim();
+        if (prompt) {
+          setMode("assistant");
+          setLastAskPrompt(prompt);
+          ask.mutate(prompt);
+        }
+      } else if (q.length >= 2 && flatRows[0]) {
+        runRow(flatRows[0]);
+      }
+    }
+  };
+
+  useEffect(() => {
+    const el = listRef.current?.querySelector(`[data-row-index="${activeIndex}"]`);
+    el?.scrollIntoView({ block: "nearest" });
+  }, [activeIndex]);
+
   if (!open) return null;
+
+  let rowCounter = 0;
 
   return (
     <div
-      className="fixed inset-0 z-[100] flex items-start justify-center bg-black/60 p-4 pt-[12vh] backdrop-blur-sm"
+      className="fixed inset-0 z-[100] flex items-start justify-center bg-[var(--modal-backdrop)] p-4 pt-[10vh] backdrop-blur-sm"
       onClick={onClose}
     >
       <div
@@ -160,68 +277,81 @@ function CommandPaletteDialog({
         onClick={(e) => e.stopPropagation()}
         role="dialog"
         aria-modal="true"
-        aria-label="Command palette"
+        aria-label="Global search"
         data-testid="command-palette"
       >
         <div className="flex items-center gap-2 border-b border-border-hairline px-4 py-3">
-          <svg className="h-4 w-4 text-accent-cyan shrink-0" fill="none" viewBox="0 0 24 24" stroke="currentColor">
-            <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M13 10V3L4 14h7v7l9-11h-7z" />
+          <svg className="h-4 w-4 shrink-0 text-accent-cyan" fill="none" viewBox="0 0 24 24" stroke="currentColor" aria-hidden>
+            <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M21 21l-6-6m2-5a7 7 0 11-14 0 7 7 0 0114 0z" />
           </svg>
           <input
             autoFocus
             value={query}
-            onChange={(e) => setQuery(e.target.value)}
-            onKeyDown={(e) => {
-              if (e.key === "Enter" && query.trim()) {
-                e.preventDefault();
-                setMode("assistant");
-                ask.mutate(query.trim());
-              }
+            onChange={(e) => {
+              setQuery(e.target.value);
+              setMode("search");
             }}
-            placeholder="Ask anything or search… (Enter to ask AI)"
-            className="flex-1 bg-transparent text-sm text-text-primary outline-none placeholder:text-text-muted"
+            onKeyDown={handleKeyDown}
+            placeholder="Search contacts, deals, pages… (type ? to ask AI)"
+            className="flex-1 bg-transparent text-base text-text-primary outline-none placeholder:text-text-muted md:text-sm"
+            aria-label="Search"
+            data-testid="command-palette-input"
           />
           <kbd className="hidden rounded border border-border-hairline px-1.5 py-0.5 text-[10px] text-text-muted sm:inline">
             ⌘K
           </kbd>
         </div>
 
-        <div className="max-h-[50vh] overflow-y-auto p-2">
+        <div ref={listRef} className="max-h-[55vh] overflow-y-auto p-2" role="listbox">
+          {globalQ.isFetching && q.length >= 2 && (
+            <p className="px-3 py-2 type-caption text-text-muted animate-pulse">Searching…</p>
+          )}
+
           {mode === "assistant" && (ask.isPending || reply) && (
             <div className="mb-3 rounded-card border border-accent-royal/30 bg-navy-deep/50 p-3 text-sm">
               {ask.isPending ? (
                 <p className="text-text-muted animate-pulse">Thinking…</p>
               ) : (
-                <Markdown content={reply || ""} />
-              )}
-              {proposals.length > 0 && (
-                <ul className="mt-3 space-y-1 border-t border-border-hairline pt-2">
-                  {proposals.map((p) => (
-                    <li
-                      key={p._id}
-                      className="flex items-center justify-between gap-2 text-xs"
-                    >
-                      <span>
-                        {p.label}{" "}
-                        <span className="text-text-muted">({p.risk})</span>
-                      </span>
-                      <button
-                        type="button"
-                        className="text-accent-cyan"
-                        onClick={() => approve.mutate(p._id)}
-                      >
-                        Approve
-                      </button>
-                    </li>
-                  ))}
-                </ul>
+                <>
+                  <AiAnswerBody
+                    content={reply || ""}
+                    clientId={clientId}
+                    onContentChange={setReply}
+                    onRegenerate={() => lastAskPrompt && ask.mutate(lastAskPrompt)}
+                    showActions={!!reply}
+                  />
+                  <AiToolsUsed tools={toolsUsed} className="mt-2" />
+                  {proposals.length > 0 && (
+                    <ul className="mt-3 space-y-1 border-t border-border-hairline pt-2">
+                      {proposals.map((p) => (
+                        <li key={p._id} className="flex items-center justify-between gap-2 text-xs">
+                          <span>
+                            {p.label} <span className="text-text-muted">({p.risk})</span>
+                          </span>
+                          <button type="button" className="text-accent-cyan" onClick={() => approve.mutate(p._id)}>
+                            Approve
+                          </button>
+                        </li>
+                      ))}
+                    </ul>
+                  )}
+                  {reply && (
+                    <AiFeedbackBar
+                      className="mt-2"
+                      content={reply}
+                      feature="assistant_command"
+                      prompt={lastAskPrompt}
+                      clientId={clientId}
+                    />
+                  )}
+                </>
               )}
             </div>
           )}
 
-          {pendingProposals && pendingProposals.length > 0 && (
+          {!q && pendingProposals && pendingProposals.length > 0 && (
             <div className="mb-2">
-              <p className="px-2 py-1 text-[10px] uppercase tracking-wide text-text-muted">
+              <p className="px-2 py-1 type-micro uppercase tracking-wide text-text-muted">
                 Pending AI actions
               </p>
               {pendingProposals.map((p) => (
@@ -238,54 +368,56 @@ function CommandPaletteDialog({
             </div>
           )}
 
-          {quickPrompts.length > 0 && (
-            <div className="mb-2">
-              <p className="px-2 py-1 text-[10px] uppercase tracking-wide text-text-muted">
-                Ask AI
+          {grouped.map((section) => (
+            <div key={section.id} className="mb-2" data-testid={`search-group-${section.id}`}>
+              <p className="px-2 py-1 type-micro uppercase tracking-wide text-text-muted">
+                {section.label}
               </p>
-              {quickPrompts.map((p) => (
-                <button
-                  key={p}
-                  type="button"
-                  className={cn(
-                    "w-full rounded-card px-3 py-2 text-left text-sm hover:bg-navy-deep/60",
-                    ask.isPending && "opacity-50"
-                  )}
-                  disabled={ask.isPending}
-                  onClick={() => {
-                    setQuery(p);
-                    setMode("assistant");
-                    ask.mutate(p);
-                  }}
-                >
-                  {p}
-                </button>
-              ))}
+              {section.items.map((item) => {
+                const index = rowCounter++;
+                const active = index === activeIndex;
+                return (
+                  <button
+                    key={`${section.id}-${item.id}`}
+                    type="button"
+                    role="option"
+                    aria-selected={active}
+                    data-row-index={index}
+                    data-testid={`search-result-${section.id}-${item.id}`}
+                    className={cn(
+                      "flex w-full items-center justify-between gap-2 rounded-card px-3 py-2.5 text-left text-sm",
+                      "focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent-cyan",
+                      active ? "bg-accent-royal/15 text-text-primary" : "hover:bg-navy-deep/60"
+                    )}
+                    onMouseEnter={() => setActiveIndex(index)}
+                    onClick={() =>
+                      runRow({
+                        ...item,
+                        groupId: section.id,
+                        groupLabel: section.label,
+                      })
+                    }
+                  >
+                    <span className="min-w-0 truncate font-medium">{item.label}</span>
+                    {item.subtitle && (
+                      <span className="shrink-0 type-caption text-text-muted">{item.subtitle}</span>
+                    )}
+                  </button>
+                );
+              })}
             </div>
-          )}
+          ))}
 
-          <div>
-            <p className="px-2 py-1 text-[10px] uppercase tracking-wide text-text-muted">
-              Navigate
+          {q.length >= 2 && !globalQ.isFetching && flatRows.length === 0 && (
+            <p className="px-3 py-6 text-center type-caption text-text-muted">
+              No results for &ldquo;{q}&rdquo;. Try ? to ask AI.
             </p>
-            {filteredNav.map((n) => (
-              <button
-                key={n.href}
-                type="button"
-                className="w-full rounded-card px-3 py-2 text-left text-sm hover:bg-navy-deep/60 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent-cyan"
-                onClick={() => {
-                  router.push(n.href);
-                  onClose();
-                }}
-              >
-                {n.label}
-              </button>
-            ))}
-          </div>
+          )}
         </div>
 
-        <div className="border-t border-border-hairline px-4 py-2 text-[10px] text-text-muted">
-          AI never sends or spends without your explicit approval
+        <div className="flex items-center justify-between border-t border-border-hairline px-4 py-2 type-micro text-text-muted">
+          <span>↑↓ navigate · Enter open · ? ask AI</span>
+          <span className="hidden sm:inline">Esc close</span>
         </div>
       </div>
     </div>

@@ -12,6 +12,11 @@ NotificationType = Literal[
     "task_assigned",
     "task_due",
     "activity",
+    "deal_at_risk",
+    "message",
+    "reminder",
+    "system",
+    "daily_briefing",
 ]
 
 

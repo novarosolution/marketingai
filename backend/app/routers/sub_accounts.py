@@ -159,6 +159,7 @@ async def clone_client_from_template(
         db,
         sub_account_id=sub_account_id,
         template_client_id=template_client_id,
+        team_id=user["teamId"],
         name=payload.name,
         industry=payload.industry,
         client_type=payload.type,
